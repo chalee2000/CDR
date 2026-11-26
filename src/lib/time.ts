@@ -143,6 +143,14 @@ export function fmtDuration(sec: number | undefined): string {
   return `${h}:${pad(m)}:${pad(r)}`;
 }
 
+/** Seconds spelt out: "45 วินาที", or "0:03:20 (200 วินาที)" from a minute up. */
+export function fmtSeconds(sec: number | undefined): string {
+  if (sec == null || Number.isNaN(sec)) return '-';
+  const s = Math.round(sec);
+  const n = `${s.toLocaleString('th-TH')} วินาที`;
+  return s < 60 ? n : `${fmtDuration(s)} (${n})`;
+}
+
 /** Human span: 26.5 ชม. / 3.2 วัน */
 export function fmtHours(ms: number): string {
   const h = ms / HOUR;

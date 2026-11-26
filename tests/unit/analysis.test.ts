@@ -7,14 +7,16 @@ import { DEFAULT_SETTINGS, type Dataset, type Interaction } from '../../src/lib/
 import { contactStats } from '../../src/lib/analysis/contacts';
 import { coLocations, commonContacts, directLinks, relayChains, sharedDevices } from '../../src/lib/analysis/cross';
 import { deviceStats } from '../../src/lib/analysis/devices';
-import { areaKey, areaPoint, CoordResolver, homeWorkCandidates, siteStats, stays } from '../../src/lib/analysis/locations';
+import { activeInteractions } from '../../src/lib/dataset';
+import { areaKey, areaPoint, CoordResolver, homeWorkCandidates, peerSites, siteStats, stays, type PeerSite } from '../../src/lib/analysis/locations';
+import { peerSiteLines, siteLines } from '../../src/lib/analysis/mapLines';
 import { buildNetwork, DEFAULT_NETWORK_OPTIONS, egoNetwork } from '../../src/lib/analysis/network';
 import { summarize } from '../../src/lib/analysis/summary';
 import { dailySeries, hourProfile, silences } from '../../src/lib/analysis/temporal';
 import { allBursts, burstNetwork, burstPeers, findBursts, simultaneousBursts } from '../../src/lib/analysis/bursts';
 import { analysisTables, exportAnalysisXlsx } from '../../src/lib/export/excel';
 import { toCsv } from '../../src/lib/export/csv';
-import { dayKey } from '../../src/lib/time';
+import { dayKey, fmtSeconds } from '../../src/lib/time';
 
 const settings = DEFAULT_SETTINGS;
 const datasets: Dataset[] = generateSamples().map((wb, i) => {
@@ -71,6 +73,74 @@ describe('per-target analysis', () => {
     const route = stays(C, settings, 'province').map((s) => s.area);
     expect(route).toContain('กรุงเทพมหานคร');
     expect(route).toContain('ชุมพร');
+  });
+
+  it('tells how long the calls at each place lasted, and lists the other party\'s records there', () => {
+    const talked = (it: Interaction) => (it.service === 'call' && it.answered === true ? (it.durationSec ?? 0) : 0);
+    const items = activeInteractions(C, settings);
+    const peers = peerSites(C, settings, new CoordResolver());
+    expect(peers.length).toBeGreaterThan(0);
+    for (const s of peers) {
+      expect(s.items).toHaveLength(s.count);
+      for (let i = 1; i < s.items.length; i++) expect(s.items[i].ts).toBeGreaterThanOrEqual(s.items[i - 1].ts);
+      expect(s.calls).toBe(s.items.filter((it) => it.service === 'call').length);
+      expect(s.talkSec).toBe(s.items.reduce((n, it) => n + talked(it), 0));
+      expect(s.items[0].ts).toBe(s.firstTs);
+      expect(s.items[s.items.length - 1].ts).toBe(s.lastTs);
+    }
+    // Every record with the other party's position is on exactly one of them.
+    expect(peers.reduce((n, s) => n + s.count, 0)).toBe(items.filter((it) => it.peerObs?.cell).length);
+    // The target's own places add up to the target's located calls.
+    const sites = siteStats(C, settings, new CoordResolver());
+    const located = items.filter((it) => it.targetObs?.cell && it.source !== 'WIFI');
+    expect(sites.reduce((n, s) => n + s.talkSec, 0)).toBe(located.reduce((n, it) => n + talked(it), 0));
+    expect(sites.reduce((n, s) => n + s.calls, 0)).toBe(located.filter((it) => it.service === 'call').length);
+    // Seconds spelt out.
+    expect(fmtSeconds(45)).toBe('45 วินาที');
+    expect(fmtSeconds(0)).toBe('0 วินาที');
+    expect(fmtSeconds(200)).toBe('0:03:20 (200 วินาที)');
+    expect(fmtSeconds(3723)).toBe('1:02:03 (3,723 วินาที)');
+    expect(fmtSeconds(undefined)).toBe('-');
+  });
+
+  it('says on a map popup how many seconds each call lasted', () => {
+    const at = Date.UTC(2026, 9, 5, 8, 10, 57);
+    const rec = (over: Partial<Interaction>): Interaction => ({ id: 1, ts: at, service: 'call', direction: 'out', answered: true, durationSec: 45, peer: '0870000001', peerKind: 'mobile', rawType: 'MOC', source: 'IMS', rowRefs: [], ...over });
+    const place = (items: Interaction[]): PeerSite => ({
+      key: 'k',
+      label: 'ร้านสมมติ',
+      tumbol: 'ตำบลสมมติ',
+      province: 'จังหวัดสมมติ',
+      count: items.length,
+      inferred: items.length,
+      peers: [{ peer: '0870000001', count: items.length }],
+      firstTs: items[0].ts,
+      lastTs: items[items.length - 1].ts,
+      items,
+      calls: items.filter((it) => it.service === 'call').length,
+      talkSec: items.reduce((n, it) => n + (it.service === 'call' && it.answered ? (it.durationSec ?? 0) : 0), 0),
+    });
+    const named = (n: string) => n;
+    const none = () => undefined;
+    // One call: when it was and how long it lasted, in place of first and last.
+    const one = peerSiteLines(place([rec({})]), '0890000001', named, none, 'ce');
+    expect(one).toContain('เวลา 05/10/2026 08:10:57 · โทรออก · ใช้สาย 45 วินาที');
+    expect(one.some((l) => l.startsWith('ครั้งแรก'))).toBe(false);
+    expect(peerSiteLines(place([rec({ durationSec: 200, direction: 'in' })]), '0890000001', named, none, 'ce')).toContain('เวลา 05/10/2026 08:10:57 · โทรเข้า · ใช้สาย 0:03:20 (200 วินาที)');
+    expect(peerSiteLines(place([rec({ answered: false, durationSec: 0 })]), '0890000001', named, none, 'ce')).toContain('เวลา 05/10/2026 08:10:57 · โทรออก (ไม่สำเร็จ) · ไม่ได้คุย (0 วินาที)');
+    expect(peerSiteLines(place([rec({ service: 'sms', durationSec: undefined, answered: undefined })]), '0890000001', named, none, 'ce')).toContain('เวลา 05/10/2026 08:10:57 · ส่ง SMS');
+    // Several: the time talked in all, each record with its seconds (the first six), then first and last.
+    const many = Array.from({ length: 8 }, (_, i) => rec({ id: i, ts: at + i * 60_000, durationSec: 10 * (i + 1) }));
+    const lines = peerSiteLines(place(many), '0890000001', named, none, 'ce');
+    expect(lines).toContain('เวลาสนทนารวม 0:06:00 (360 วินาที) จาก 8 สาย');
+    expect(lines).toContain('• 05/10/2026 08:10:57 · 0870000001 · โทรออก · ใช้สาย 10 วินาที');
+    expect(lines.filter((l) => l.startsWith('•'))).toHaveLength(6);
+    expect(lines).toContain('และอีก 2 รายการ');
+    expect(lines).toContain('ครั้งแรก 05/10/2026 08:10:57');
+    expect(lines).toContain('ล่าสุด 05/10/2026 08:17:57');
+    // The target's own place: the time talked there.
+    const site = siteStats(C, settings, new CoordResolver()).find((x) => x.calls > 0)!;
+    expect(siteLines(site, C.target, named, 'ce').some((l) => l.startsWith('เวลาสนทนารวม') && l.endsWith(`จาก ${site.calls.toLocaleString('th-TH')} สาย`))).toBe(true);
   });
 
   it('places sites without coordinates at their subdistrict, else district, else province', () => {

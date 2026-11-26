@@ -3,6 +3,7 @@ import { CoordResolver, homeWorkCandidates, locatedDays, pathPoints, peerSites, 
 import { approxLevelTh } from '../lib/labels';
 import { personName } from '../lib/profiles';
 import { fmtDate, fmtDateTime, fmtHours, fmtTime, isoText } from '../lib/time';
+import { peerSiteLines, siteLines } from '../lib/analysis/mapLines';
 import { fmtInt, pct } from '../lib/util';
 import { DataTable, type Column } from '../components/DataTable';
 import { MapView, type MapPath, type MapSite } from '../components/MapView';
@@ -51,14 +52,7 @@ export function LocationsView() {
               approx: s.coord!.source === 'approx',
               approxLevel: s.coord!.level,
               shape: 'square' as const,
-              lines: [
-                `ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย ${named(d.target)}`,
-                `คู่สาย: ${s.peers.slice(0, 5).map((p) => [`${p.peer} (${p.count.toLocaleString('th-TH')})`, personName(profiles[p.peer])].filter(Boolean).join(' ')).join(', ')}${s.peers.length > 5 ? ` และอีก ${s.peers.length - 5} เลข` : ''}`,
-                [s.tumbol, s.amphur, s.province].filter(Boolean).join(' · '),
-                `${s.count.toLocaleString('th-TH')} รายการ` + (s.inferred ? ` (${s.inferred.toLocaleString('th-TH')} รายการมาจากแถว IMS ของเป้าหมายที่ไม่มี IMEI — น่าจะเป็นตำแหน่งฝั่งคู่สาย)` : ' (จากแถวที่ IMSI เป็นของคู่สาย)'),
-                `ครั้งแรก ${fmtDateTime(s.firstTs, settings.yearStyle)}`,
-                `ล่าสุด ${fmtDateTime(s.lastTs, settings.yearStyle)}`,
-              ],
+              lines: peerSiteLines(s, d.target, named, (n) => personName(profiles[n]), settings.yearStyle),
             })),
         );
     return others.concat(list.flatMap((d) =>
@@ -73,13 +67,7 @@ export function LocationsView() {
           count: s.count,
           approx: s.coord!.source === 'approx',
           approxLevel: s.coord!.level,
-          lines: [
-            `เป้าหมาย ${named(d.target)}`,
-            [s.tumbol, s.amphur, s.province].filter(Boolean).join(' · '),
-            `${s.count.toLocaleString('th-TH')} รายการ (${s.days} วัน) · กลางคืน ${s.nightCount.toLocaleString('th-TH')}`,
-            `ครั้งแรก ${fmtDateTime(s.firstTs, settings.yearStyle)}`,
-            `ล่าสุด ${fmtDateTime(s.lastTs, settings.yearStyle)}`,
-          ],
+          lines: siteLines(s, d.target, named, settings.yearStyle),
         })),
     ));
   }, [scope, datasets, ds, sitesById, peerById, showPeers, settings.yearStyle, profiles]);

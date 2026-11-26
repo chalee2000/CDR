@@ -146,7 +146,13 @@ export interface SiteStat {
   dayCount: number;
   nightCount: number;
   share: number;
+  /** Calls made or taken here, and the time talked on those answered. */
+  calls: number;
+  talkSec: number;
 }
+
+/** Time talked on a call (answered calls only, as in the contact counts). */
+const talked = (it: Interaction) => (it.service === 'call' && it.answered === true ? (it.durationSec ?? 0) : 0);
 
 function targetLocated(ds: Dataset, settings: Settings): (Interaction & { targetObs: { cell: Cell } })[] {
   return activeInteractions(ds, settings).filter(
@@ -181,6 +187,8 @@ export function siteStats(ds: Dataset, settings: Settings, resolver?: CoordResol
         dayCount: 0,
         nightCount: 0,
         share: 0,
+        calls: 0,
+        talkSec: 0,
         _days: new Set(),
         _cells: new Set(),
       };
@@ -189,6 +197,8 @@ export function siteStats(ds: Dataset, settings: Settings, resolver?: CoordResol
     s.count++;
     if (it.service === 'data') s.dataCount++;
     else s.commCount++;
+    if (it.service === 'call') s.calls++;
+    s.talkSec += talked(it);
     if (it.ts < s.firstTs) s.firstTs = it.ts;
     if (it.ts > s.lastTs) s.lastTs = it.ts;
     if (isNight(it.ts, settings.nightStart, settings.nightEnd)) s.nightCount++;
@@ -329,6 +339,11 @@ export interface PeerSite {
   peers: { peer: string; count: number }[];
   firstTs: number;
   lastTs: number;
+  /** The records seen at this cell, oldest first. */
+  items: Interaction[];
+  /** Calls among them, and the time talked on those answered. */
+  calls: number;
+  talkSec: number;
 }
 
 /**
@@ -343,16 +358,23 @@ export function peerSites(ds: Dataset, settings: Settings, resolver?: CoordResol
     const { key, label } = siteLabelOf(cell);
     let s = map.get(key);
     if (!s) {
-      s = { key, label, tumbol: cell.tumbol, amphur: cell.amphur, province: cell.province, coord: resolver?.resolve(cell), count: 0, inferred: 0, peers: [], firstTs: it.ts, lastTs: it.ts, _peers: new Map() };
+      s = { key, label, tumbol: cell.tumbol, amphur: cell.amphur, province: cell.province, coord: resolver?.resolve(cell), count: 0, inferred: 0, peers: [], firstTs: it.ts, lastTs: it.ts, items: [], calls: 0, talkSec: 0, _peers: new Map() };
       map.set(key, s);
     }
     s.count++;
+    s.items.push(it);
+    if (it.service === 'call') s.calls++;
+    s.talkSec += talked(it);
     if (it.peerCellInferred) s.inferred++;
     if (it.peer) s._peers.set(it.peer, (s._peers.get(it.peer) ?? 0) + 1);
     s.firstTs = Math.min(s.firstTs, it.ts);
     s.lastTs = Math.max(s.lastTs, it.ts);
   }
   return [...map.values()]
-    .map(({ _peers, ...s }) => ({ ...s, peers: [..._peers].map(([peer, count]) => ({ peer, count })).sort((a, b) => b.count - a.count) }))
+    .map(({ _peers, ...s }) => ({
+      ...s,
+      peers: [..._peers].map(([peer, count]) => ({ peer, count })).sort((a, b) => b.count - a.count),
+      items: [...s.items].sort((a, b) => a.ts - b.ts || a.id - b.id),
+    }))
     .sort((a, b) => b.count - a.count);
 }
