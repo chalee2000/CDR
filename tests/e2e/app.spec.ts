@@ -749,6 +749,75 @@ test('swimlane timeline: lanes, events and highlights, a PNG, and a backup that 
   expect(errors).toEqual([]);
 });
 
+test('swimlane timeline: zoomed into thousands of records, nothing is drawn over the lane names or left behind', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(APP);
+  await page.getByRole('button', { name: 'ลองด้วยข้อมูลตัวอย่าง (สมมติ)' }).click();
+  // Besides the samples (July and August), an invented target and invented peers in the AIS layout:
+  // 3,600 calls 30 minutes apart from 1 September, all with numbers off the chart, so the dots on
+  // the lanes are more than ECharts draws in one go.
+  const head = ['START_DATETIME', 'END_DATETIME', 'A_NUMBER', 'B_NUMBER', 'RECORD_TYPE', 'DURATION', 'IMSI', 'IMEI', 'LAC', 'CI', 'TAC', 'ECI', 'PLMN', 'LOCATION_NAME', 'SITE_NAME', 'REGION', 'PROVINCE', 'AMPHUR', 'TUMBOL'];
+  const rows = [head.join(',')];
+  const t0 = Date.UTC(2026, 8, 1);
+  for (let i = 0; i < 3600; i++) {
+    const ts = t0 + i * 30 * 60_000;
+    const dur = 20 + (i % 90);
+    const peer = '0890001' + String(i % 200).padStart(3, '0');
+    rows.push([new Date(ts).toISOString(), new Date(ts + dur * 1000).toISOString(), '0870000555', peer, i % 2 ? 'MOC' : 'MTC', dur, '520030000000555', '866000000555550', '0', '0', '12901', '150900555', '52003', 'Sim Point', 'จุดจำลองทดสอบ', 'NR', 'เชียงราย', 'แม่สาย', 'แม่สาย'].join(','));
+  }
+  await page.getByTestId('file-input').setInputFiles({ name: 'sim-0870000555.csv', mimeType: 'text/csv', buffer: Buffer.from(rows.join('\n')) });
+  await openTab(page, 'ผังไทม์ไลน์');
+  await page.getByRole('group', { name: 'ช่วงสำเร็จรูป' }).getByRole('button', { name: 'ทุกวันที่มีข้อมูล' }).click();
+  // Opened afresh on the long period: the chart's very first drawing has all the dots.
+  await openTab(page, 'ภาพรวม');
+  await openTab(page, 'ผังไทม์ไลน์');
+  await expect(page.locator('.sl-stage figure')).toContainText('01/07/2026 00:00 – 15/11/2026 00:00');
+  await expect(page.locator('.lane-item').nth(3)).toContainText('0870000555');
+
+  const chart = page.getByRole('img', { name: /^ผังไทม์ไลน์แบบแถว/ });
+  await chart.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  const box = (await chart.boundingBox())!;
+  // The column of lane names (the plot starts 200 px in), down to the time axis.
+  const names = { x: box.x, y: box.y, width: 192, height: box.height - 70 };
+  const plot = { x: box.x + 200, y: box.y, width: box.width - 220, height: box.height };
+  // The plot's rows of the three sample targets (lanes 62 px tall, from 36 px down).
+  const samples = { x: box.x + 202, y: box.y + 36, width: box.width - 222, height: 3 * 62 };
+  const [namesBefore, plotBefore] = [await page.screenshot({ clip: names }), await page.screenshot({ clip: plot })];
+  // Into the last weeks, step by step: July and August pass out of view on the way.
+  await page.mouse.move(box.x + box.width - 30, box.y + 60);
+  for (let k = 0; k < 10; k++) {
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(100);
+  }
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(500);
+  // Zoomed in (the plot changed), and the names are just as they were: no dots from before the window over them.
+  expect(await pixelsApart(page, plotBefore, await page.screenshot({ clip: plot }))).toBeGreaterThan(100);
+  expect(await pixelsApart(page, namesBefore, await page.screenshot({ clip: names }))).toBe(0);
+  // The samples have no records this late: their rows show their lines only, nothing left behind
+  // by an earlier step of the zoom.
+  const dark = await page.evaluate(async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = new OffscreenCanvas(img.width, img.height);
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, img.width, img.height).data;
+    let n = 0;
+    for (let y = 0; y < img.height; y++) {
+      if ([31, 93, 155].some((line) => Math.abs(y - line) <= 3)) continue;
+      for (let x = 0; x < img.width; x++) {
+        const i = (y * img.width + x) * 4;
+        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 170) n++;
+      }
+    }
+    return n;
+  }, (await page.screenshot({ clip: samples })).toString('base64'));
+  expect(dark).toBe(0);
+  await shot(page, 'swimlane-zoom-names');
+  expect(errors).toEqual([]);
+});
+
 test('excel export downloads a workbook', async ({ page }) => {
   await page.goto(APP);
   await page.getByRole('button', { name: 'ลองด้วยข้อมูลตัวอย่าง (สมมติ)' }).click();

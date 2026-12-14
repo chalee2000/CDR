@@ -136,7 +136,8 @@ interface RenderApi {
   size: (v: number[]) => number[];
 }
 type El = Record<string, unknown>;
-type Render = (params: RenderParams, api: RenderApi) => El;
+/** An item's drawing, or null for none (ECharts keeps an item's old drawing when it gets an empty group). */
+type Render = (params: RenderParams, api: RenderApi) => El | null;
 /** A label's room on screen: left, top, right, bottom. */
 type Box = [number, number, number, number];
 /** Room around a label's text, left and right. */
@@ -188,6 +189,10 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
   const center = (api: RenderApi, ts: number, lane: number) => api.coord([ts, lane]);
   const band = (api: RenderApi) => api.size([0, 1])[1];
   const text = (style: El): El => ({ fontFamily: font, ...style });
+  /** Nothing to draw (an item out of view): null, which removes what was drawn for it before. */
+  const none = () => null;
+  /** From x1 to x2 lies wholly outside the plot (more than `margin` px off it): zoomed out of view, so not drawn at all. */
+  const off = (cs: RenderParams['coordSys'], x1: number, x2 = x1, margin = 8) => x2 < cs.x - margin || x1 > cs.x + cs.width + margin;
   // zrender truncates a text unless its width is a pixel more than the text: leave two.
   const measure = (value: string, size: number, weight = 400) => Math.ceil(measureText(value, size, weight, font)) + 2;
 
@@ -277,18 +282,19 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
 
   const renderLane: Render = (params, api) => {
     const i = params.dataIndex;
+    const cs = params.coordSys;
     if (i === 0) {
       placed.length = 0;
       onTop.length = 0;
       arrows.length = 0;
       for (const k of links) {
         const [x, ya] = center(api, k.ts, index.get(k.from)!);
+        if (off(cs, x)) continue;
         const yb = center(api, k.ts, index.get(k.to)!)[1];
         arrows.push([x, Math.min(ya, yb), Math.max(ya, yb)]);
       }
     }
     const l = lanes[i];
-    const cs = params.coordSys;
     const y = center(api, from, i)[1];
     const h = band(api);
     const top = y - h / 2;
@@ -370,7 +376,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const cs = params.coordSys;
     const left = Math.max(center(api, h.from, 0)[0], cs.x);
     const right = Math.min(center(api, h.to, 0)[0], cs.x + cs.width);
-    if (right <= left) return { type: 'group', children: [] };
+    if (right <= left) return none();
     const children: El[] = [
       { type: 'rect', silent: true, shape: { x: left, y: cs.y, width: right - left, height: cs.height }, style: { fill: alpha(accent, mode === 'light' ? 0.12 : 0.16), stroke: alpha(accent, 0.7), lineWidth: 1, lineDash: [4, 3] } },
     ];
@@ -389,6 +395,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const li = index.get(g.lane)!;
     const [x1, y] = center(api, g.from, li);
     const x2 = center(api, g.to, li)[0];
+    if (off(cs, x1, x2, 0)) return none();
     const width = Math.max(x2 - x1, 1);
     // Below the row of site names, around the lane's line.
     const children: El[] = [
@@ -420,6 +427,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const li = index.get(s.lane)!;
     const [x1, y] = center(api, s.from, li);
     const x2 = Math.max(center(api, s.to, li)[0], x1 + 2);
+    if (off(cs, x1, x2, 0)) return none();
     const children: El[] = [{ type: 'rect', shape: { x: x1, y: y - 26, width: x2 - x1, height: 3, r: 1.5 }, style: { fill: alpha(ch.muted, s.shade ? 0.6 : 0.32) } }];
     // Named from where the run starts (or the chart's left edge) up to where the next one does.
     const left = Math.max(x1, cs.x);
@@ -435,6 +443,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const m = marks[params.dataIndex];
     const li = index.get(m.lane)!;
     const [x, y] = center(api, m.ts, li);
+    if (off(params.coordSys, x)) return none();
     const color = lanes[li].color;
     const missed = m.it.service === 'call' && m.it.answered === false;
     const mark =
@@ -449,6 +458,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const cs = params.coordSys;
     const fi = index.get(l.from)!;
     const [x, y1] = center(api, l.ts, fi);
+    if (off(cs, x)) return none();
     const y2 = center(api, l.ts, index.get(l.to)!)[1];
     const dir = Math.sign(y2 - y1) || 1;
     const color = lanes[fi].color;
@@ -510,6 +520,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const w = Math.min(measure(e.title, 11, 600) + 2 * PAD, 240);
     if (e.endTs) {
       const width = Math.max(center(api, e.endTs, li)[0] - x, 3);
+      if (off(cs, x, x + width, 0)) return none();
       const left = Math.max(x, cs.x);
       const right = Math.min(x + width, cs.x + cs.width);
       const children: El[] = [{ type: 'rect', shape: { x, y: y - 8, width, height: 16, r: 4 }, style: { fill: alpha(ch.ink, 0.16), stroke: ch.ink, lineWidth: 1 } }];
@@ -522,6 +533,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
       }
       return { type: 'group', children };
     }
+    if (off(cs, x)) return none();
     const children: El[] = [{ type: 'polygon', shape: { points: [[x, y - 7], [x + 7, y], [x, y + 7], [x - 7, y]] }, style: { fill: ch.ink, stroke: ring, lineWidth: 1.5 } }];
     const b = take([[x + 10, y - 8, x + 10 + w, y + 8], [x - 10 - w, y - 8, x - 10, y + 8], [x - w / 2, y - 26, x + w / 2, y - 10]], cs);
     if (b) children.push(label(b, e.title, 11, ch.ink, 600));
@@ -529,7 +541,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
   };
 
   // The labels kept for the top layer, drawn after everything else has been placed.
-  const renderLabels: Render = () => ({ type: 'group', children: onTop.slice() });
+  const renderLabels: Render = () => (onTop.length ? { type: 'group', children: onTop.slice() } : none());
 
   const custom = (id: string, data: number[][], renderItem: Render, encode: El, z: number, clip = true): El => ({
     id,
@@ -539,6 +551,11 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     encode,
     z,
     clip,
+    // Drawn whole, never a few hundred items a frame: ECharts does not clip
+    // what it draws in steps (3,000 items or more, months of records), so
+    // dots zoomed out of view landed on the lane names; and the labels are
+    // placed as the series are drawn, in their order, in one go.
+    progressive: 0,
     animation: false,
   });
 

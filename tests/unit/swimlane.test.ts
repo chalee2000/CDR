@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { activeInteractions, buildDataset, isComm } from '../../src/lib/dataset';
 import { parseWorkbook } from '../../src/lib/parsers';
 import { generateSamples, SAMPLE_TARGETS } from '../../src/lib/samples/generate';
 import { DEFAULT_SETTINGS, type Dataset } from '../../src/lib/types';
 import { busiestDay, contactsBetween, defaultLanes, handsetOf, handsetsBetween, laneKey, swimlane, targetLanes, type LaneRef } from '../../src/lib/analysis/swimlane';
 import { dayKey } from '../../src/lib/time';
+import { describeLanes, swimlaneOption } from '../../src/components/swimlaneOption';
 
 const settings = DEFAULT_SETTINGS;
 const datasets: Dataset[] = generateSamples().map((wb, i) => {
@@ -131,5 +132,47 @@ describe('swimlane chart', () => {
     const best = Math.max(...chart.links.map((l) => count(dayKey(l.ts))));
     expect(count(day)).toBe(best);
     expect(busiestDay([], settings)).toBeUndefined();
+  });
+});
+
+describe('swimlane chart drawing', () => {
+  // The chart's colours and text measuring look at the page; a bare stand-in is enough here.
+  beforeAll(() => {
+    vi.stubGlobal('document', { documentElement: {}, createElement: () => ({ getContext: () => null }) });
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  type Item = (params: { dataIndex: number; coordSys: typeof cs }, api: unknown) => { children: unknown[] } | null;
+  const cs = { x: 200, y: 36, width: 1000, height: 5 * 62 };
+  // Zoomed into the last week: everything earlier lies left of the plot, where the lane names are.
+  const z0 = TO - 7 * 86_400_000;
+  const api = {
+    coord: ([ts, lane]: number[]) => [cs.x + ((ts - z0) / (TO - z0)) * cs.width, cs.y + (lane + 0.5) * 62],
+    size: () => [0, 62],
+  };
+
+  it('draws every series whole, so the plot always clips it, and removes what is zoomed out of view', () => {
+    const chart = swimlane(datasets, settings, lanes, FROM, TO, 24);
+    const views = describeLanes(lanes, datasets, {}, new Map(), 'light');
+    const drawn = swimlaneOption({ lanes: views, chart, events: [], highlights: [], from: FROM, to: TO, mode: 'light', year: 'ce', nameOf: () => undefined, fileOf: () => '' });
+    const series = (drawn.option as { series: { id: string; progressive?: number; renderItem: Item }[] }).series;
+    // ECharts does not clip a series it draws a few hundred items at a time (3,000 or more).
+    for (const s of series) expect(s.progressive, s.id).toBe(0);
+    const render = (id: string, dataIndex: number) => series.find((s) => s.id === id)!.renderItem({ dataIndex, coordSys: cs }, api);
+    render('lanes', 0);
+
+    // Out of view: null, not an empty group, which ECharts takes as "keep the old drawing".
+    for (const [id, list] of [['marks', drawn.marks], ['links', drawn.links]] as const) {
+      const early = list.findIndex((m) => m.ts < z0 - 86_400_000);
+      const late = list.findIndex((m) => m.ts > z0 + 86_400_000);
+      expect(early, id).toBeGreaterThanOrEqual(0);
+      expect(late, id).toBeGreaterThanOrEqual(0);
+      expect(render(id, early), id).toBeNull();
+      expect(render(id, late)?.children.length, id).toBeGreaterThan(0);
+    }
+    const earlySite = chart.sites.filter((s) => lanes.some((l) => laneKey(l) === s.lane)).findIndex((s) => s.to < z0 - 86_400_000);
+    expect(earlySite).toBeGreaterThanOrEqual(0);
+    expect(render('sites', earlySite)).toBeNull();
   });
 });
