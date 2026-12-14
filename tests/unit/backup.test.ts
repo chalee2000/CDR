@@ -12,6 +12,7 @@ import {
   type BackupFile,
   type SessionSnapshot,
 } from '../../src/lib/backup';
+import { cleanTimeline, type TimelineSetup } from '../../src/lib/caseTimeline';
 import { parseWorkbook } from '../../src/lib/parsers';
 import type { PersonProfile } from '../../src/lib/profiles';
 import { generateSamples } from '../../src/lib/samples/generate';
@@ -255,6 +256,72 @@ describe('backup files', () => {
     for (const lines of cases) await expect(readBackup(await craft(lines))).rejects.toMatchObject({ code: 'corrupt' });
     const text = new Blob([prefix(HEADER), await new Response(new Blob(['{"t":"settings"\n']).stream().pipeThrough(new CompressionStream('gzip'))).blob()]);
     await expect(readBackup(text)).rejects.toMatchObject({ code: 'corrupt' });
+  });
+
+  it('keeps the swimlane timeline, and reads backups made before it existed', async () => {
+    const timeline: TimelineSetup = {
+      lanes: [
+        { kind: 'number', id: '0810000101' },
+        { kind: 'imei', id: '351111000020206' },
+        { kind: 'custom', id: 'รับพัสดุ (สมมติ)' },
+      ],
+      events: [
+        { id: 'e1', lane: 'custom:รับพัสดุ (สมมติ)', ts: Date.UTC(2026, 7, 22, 15, 6), title: 'รับพัสดุที่สาขาจำลอง', note: 'จากภาพกล้อง (สมมติ)' },
+        { id: 'e2', lane: 'number:0810000101', ts: Date.UTC(2026, 7, 22, 9), endTs: Date.UTC(2026, 7, 22, 9, 40), title: 'ขับรถออกจากบ้าน' },
+      ],
+      highlights: [{ id: 'h1', from: Date.UTC(2026, 7, 22, 14), to: Date.UTC(2026, 7, 22, 16), title: 'ช่วงรับพัสดุ' }],
+      range: [Date.UTC(2026, 7, 22), Date.UTC(2026, 7, 23)],
+      gapHours: 2,
+    };
+    const snap = { ...sampleSnapshot(), timeline };
+    const blob = await writeBackup(snap);
+    const read = await readBackup(blob);
+    expect(read.skipped).toBe(0);
+    expect(read.snapshot).toEqual(snap);
+    expect(summarizeSnapshot(read.snapshot)).toMatchObject({ events: 2, highlights: 1 });
+    // One record before the end; the end record's counts are as before.
+    const lines = await payloadLines(blob);
+    expect(lines.filter((l) => l.t === 'timeline')).toHaveLength(1);
+    expect(lines.at(-2)?.t).toBe('timeline');
+    expect(lines.at(-1)).toEqual({ t: 'end', files: 4, rows: expect.any(Number), profiles: 2, coords: 2 });
+    // A backup without the record restores with no timeline.
+    const old = await readBackup(await craft(lines.filter((l) => l.t !== 'timeline')));
+    expect(old.snapshot.timeline).toBeUndefined();
+    expect(old.skipped).toBe(0);
+  });
+
+  it('checks the timeline of a file it did not write', async () => {
+    const timeline = {
+      lanes: [{ kind: 'number', id: '0810000101' }, { kind: 'imei', id: '12345' }, { kind: 'boss', id: 'x' }, { kind: 'number', id: '0810000101' }, { kind: 'custom', id: ' แถว\nเหตุการณ์ ' }],
+      events: [
+        { id: 'a', lane: 'custom:แถว เหตุการณ์', ts: Date.UTC(2026, 7, 1), title: ' ทดสอบ ', endTs: Date.UTC(2026, 6, 1) },
+        { id: 'b', lane: 'nowhere', ts: Date.UTC(2026, 7, 1), title: 'x' },
+        { id: 'c', lane: 'number:0810000101', ts: 'yesterday', title: 'x' },
+        { id: 'd', lane: 'number:0810000101', ts: Date.UTC(2026, 7, 1), title: '' },
+        { id: 'a', lane: 'number:0810000101', ts: Date.UTC(2026, 7, 1), title: 'ซ้ำ' },
+        { id: '<img>', lane: 'imei:351111000020206', ts: Date.UTC(2026, 7, 2), title: 'เครื่อง' },
+      ],
+      highlights: [{ id: 'h', from: Date.UTC(2026, 7, 2), to: Date.UTC(2026, 7, 1) }, { from: Date.UTC(2026, 7, 1), to: Date.UTC(2026, 7, 2) }],
+      range: [5, 1],
+      gapHours: 5,
+    };
+    const { snapshot, skipped } = await readBackup(await craft(minimal([{ t: 'timeline', timeline }])));
+    expect(snapshot.timeline).toEqual({
+      lanes: [
+        { kind: 'number', id: '0810000101' },
+        { kind: 'custom', id: 'แถว เหตุการณ์' },
+      ],
+      events: [
+        { id: 'a', lane: 'custom:แถว เหตุการณ์', ts: Date.UTC(2026, 7, 1), title: 'ทดสอบ' },
+        { id: expect.stringMatching(/^[a-z0-9]+$/), lane: 'imei:351111000020206', ts: Date.UTC(2026, 7, 2), title: 'เครื่อง' },
+      ],
+      highlights: [{ id: expect.any(String), from: Date.UTC(2026, 7, 1), to: Date.UTC(2026, 7, 2) }],
+    });
+    // lanes 3 + events 4 + highlight 1 + range 1 + threshold 1
+    expect(skipped).toBe(10);
+    expect(cleanTimeline('x')).toEqual({ skipped: 1 });
+    expect(cleanTimeline({ events: [], highlights: [] })).toEqual({ timeline: undefined, skipped: 0 });
+    expect(cleanTimeline({ events: Array.from({ length: 5001 }, (_, i) => ({ lane: 'custom:x', ts: Date.UTC(2026, 7, 1) + i, title: 'x' })) }).timeline?.events).toHaveLength(5000);
   });
 
   it('names files by local time', () => {

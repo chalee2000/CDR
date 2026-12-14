@@ -2091,3 +2091,140 @@ figure.chart {
     background: #fff;
   }
 }
+
+/* ---------------------------------------------------------------- swimlane timeline */
+.sl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 10px 14px;
+}
+
+.sl-toolbar .input {
+  padding: 4px 8px;
+}
+
+.sl-toolbar .seg {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.sl-toolbar .seg button {
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+.lane-list,
+.sl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  /* Rows shrink to the card; their long lines are cut with an ellipsis. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.lane-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.lane-bar {
+  flex: none;
+  width: 4px;
+  align-self: stretch;
+  border-radius: 2px;
+}
+
+.lane-text,
+.sl-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.lane-text > *,
+.sl-item > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sl-add .input {
+  flex: 1 1 180px;
+}
+
+.sl-add .input.sl-kind {
+  flex: 0 0 auto;
+}
+
+.sl-form {
+  display: grid;
+  gap: 8px;
+}
+
+/* Date-time inputs are wide: two to a row only where they fit. */
+.sl-form .row2 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+
+.sl-form .input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.sl-form textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+.sl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.sl-actions .spacer {
+  flex: 1;
+}
+
+.sl-list {
+  margin-top: 10px;
+}
+
+.sl-list li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.sl-list li[aria-current='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sl-h {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}

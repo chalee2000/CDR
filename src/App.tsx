@@ -15,6 +15,7 @@ import { LocationsView } from './views/LocationsView';
 import { NetworkView } from './views/NetworkView';
 import { OverviewView } from './views/OverviewView';
 import { RecordsView } from './views/RecordsView';
+import { SwimlaneView } from './views/SwimlaneView';
 import { TimelineView } from './views/TimelineView';
 import { fmtDateTime } from './lib/time';
 import { useStore, type ThemeChoice } from './state/store';
@@ -27,6 +28,7 @@ const TABS: readonly { id: string; label: string; icon: IconName; tone: Tone; Vi
   { id: 'overview', label: 'ภาพรวม', icon: 'grid', tone: 'brand', View: OverviewView },
   { id: 'contacts', label: 'คู่ติดต่อ', icon: 'phone', tone: 'call', View: ContactsView },
   { id: 'timeline', label: 'ช่วงเวลา', icon: 'clock', tone: 'time', View: TimelineView },
+  { id: 'swimlane', label: 'ผังไทม์ไลน์', icon: 'calendar', tone: 'time', View: SwimlaneView },
   { id: 'bursts', label: 'Call burst', icon: 'bolt', tone: 'sms', View: BurstView },
   { id: 'locations', label: 'พื้นที่และการเดินทาง', icon: 'pin', tone: 'place', View: LocationsView },
   { id: 'devices', label: 'อุปกรณ์', icon: 'device', tone: 'device', View: DevicesView },

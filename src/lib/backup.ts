@@ -13,6 +13,7 @@
  * from the CDR files.
  */
 
+import { cleanTimeline, type TimelineSetup } from './caseTimeline';
 import { cleanProfile, cleanText, MAX_PROFILES, type PersonProfile } from './profiles';
 import { cleanSettings, FLAT_FIELDS, type ColumnMapping, type FlatField, type ImsiOwners, type RawSheet, type Settings } from './types';
 
@@ -74,6 +75,8 @@ export interface SessionSnapshot {
   files: BackupFile[];
   profiles: PersonProfile[];
   coords?: BackupCoords;
+  /** The swimlane timeline's lanes, events and highlights (older backups have none). */
+  timeline?: TimelineSetup;
 }
 
 export interface BackupEncryption {
@@ -131,6 +134,8 @@ type BackupRecord =
   | { t: 'rows'; i: number; s: number; rows: Row[] }
   | { t: 'profile'; p: PersonProfile }
   | { t: 'coords'; name: string; entries: BackupCoords['entries'] }
+  // Added after version 1 shipped: older readers skip it as an unknown record.
+  | { t: 'timeline'; timeline: TimelineSetup }
   | { t: 'end'; files: number; rows: number; profiles: number; coords: number };
 
 function* records(s: SessionSnapshot): Generator<BackupRecord> {
@@ -162,6 +167,7 @@ function* records(s: SessionSnapshot): Generator<BackupRecord> {
       yield { t: 'coords', name: coords.name, entries: coords.entries.slice(k, k + COORDS_PER_RECORD) };
     }
   }
+  if (s.timeline) yield { t: 'timeline', timeline: s.timeline };
   yield { t: 'end', files: s.files.length, rows: total, profiles: s.profiles.length, coords: coords?.entries.length ?? 0 };
 }
 
@@ -426,6 +432,7 @@ class SnapshotReader {
   private files: FileInProgress[] = [];
   private profiles = new Map<string, PersonProfile>();
   private coords?: BackupCoords;
+  private timeline?: TimelineSetup;
   private rows = 0;
   private profileRecords = 0;
   private coordEntries = 0;
@@ -458,6 +465,12 @@ class SnapshotReader {
       case 'coords':
         this.addCoords(r);
         break;
+      case 'timeline': {
+        const { timeline, skipped } = cleanTimeline(r.timeline);
+        this.timeline = timeline;
+        this.skipped += skipped;
+        break;
+      }
       case 'end':
         this.end = r;
         break;
@@ -562,7 +575,13 @@ class SnapshotReader {
     }));
     uniqueSlots(files.flatMap((f) => f.targets));
     return {
-      snapshot: { settings: this.settings, files, profiles: [...this.profiles.values()], ...(this.coords ? { coords: this.coords } : {}) },
+      snapshot: {
+        settings: this.settings,
+        files,
+        profiles: [...this.profiles.values()],
+        ...(this.coords ? { coords: this.coords } : {}),
+        ...(this.timeline ? { timeline: this.timeline } : {}),
+      },
       skipped: this.skipped,
     };
   }
@@ -621,6 +640,9 @@ export interface BackupSummary {
   profiles: number;
   photos: number;
   coords: number;
+  /** Events and highlights on the swimlane timeline. */
+  events: number;
+  highlights: number;
 }
 
 export function summarizeSnapshot(s: SessionSnapshot): BackupSummary {
@@ -640,6 +662,8 @@ export function summarizeSnapshot(s: SessionSnapshot): BackupSummary {
     profiles: s.profiles.length,
     photos: s.profiles.filter((p) => p.photo).length,
     coords: s.coords?.entries.length ?? 0,
+    events: s.timeline?.events.length ?? 0,
+    highlights: s.timeline?.highlights.length ?? 0,
   };
 }
 

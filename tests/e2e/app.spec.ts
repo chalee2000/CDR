@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 // loads real exports (local verification only — never commit those files).
 const APP = 'file://' + resolve('dist/index.html');
 const SHOT_DIR = process.env.SHOT_DIR;
-const TABS = ['ภาพรวม', 'คู่ติดต่อ', 'ช่วงเวลา', 'Call burst', 'พื้นที่และการเดินทาง', 'อุปกรณ์', 'ผังเครือข่าย', 'เชื่อมโยงข้ามเป้าหมาย', 'รายการข้อมูล'];
+const TABS = ['ภาพรวม', 'คู่ติดต่อ', 'ช่วงเวลา', 'ผังไทม์ไลน์', 'Call burst', 'พื้นที่และการเดินทาง', 'อุปกรณ์', 'ผังเครือข่าย', 'เชื่อมโยงข้ามเป้าหมาย', 'รายการข้อมูล'];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -584,6 +584,134 @@ test('backup menu: the whole session to a password-protected file and back', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await shot(page, 'mobile-backup');
   await dialog.getByRole('button', { name: 'ยกเลิก' }).click();
+  expect(errors).toEqual([]);
+});
+
+test('swimlane timeline: lanes, events and highlights, a PNG, and a backup that keeps them', async ({ page }, testInfo) => {
+  const errors = watchErrors(page);
+  await page.goto(APP);
+  await page.getByRole('button', { name: 'ลองด้วยข้อมูลตัวอย่าง (สมมติ)' }).click();
+  await openTab(page, 'ผังไทม์ไลน์');
+  const period = page.getByRole('group', { name: 'ช่วงเวลาที่แสดง' });
+  const table = page.getByRole('table', { name: 'ลำดับเหตุการณ์ในผังไทม์ไลน์' });
+  const lanes = page.locator('.lane-item');
+  // It opens on the day with the most calls between the lanes: the targets and their shared contacts.
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+  await expect(lanes).toHaveCount(5);
+  await expect(lanes.nth(3)).toContainText('คู่สาย');
+  await expect(table).toContainText('ไม่มีบันทึก');
+  await shot(page, 'swimlane-day');
+  // Taking lanes off, or putting the default ones back, keeps the day on screen.
+  await page.getByRole('button', { name: 'นำแถว 0950000222 ออกจากผัง' }).click();
+  await page.getByRole('button', { name: 'นำแถว 0860000111 ออกจากผัง' }).click();
+  await expect(lanes).toHaveCount(3);
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+  await page.getByRole('button', { name: 'คืนค่าเริ่มต้น' }).click();
+  await expect(lanes).toHaveCount(5);
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+
+  // A call between two targets is in both their files but drawn once, caller first.
+  await period.getByLabel('วันที่').fill('2026-07-04');
+  const bc = table.getByRole('row').filter({ hasText: '0630000303' }).filter({ hasText: /^.*0820000202.*$/ }).filter({ hasText: '122 วินาที' });
+  await expect(bc).toHaveCount(1);
+  await expect(bc.getByRole('cell').nth(3)).toHaveText('0820000202');
+  await expect(bc.getByRole('cell').nth(4)).toHaveText('0630000303');
+  await expect(bc).toContainText(/\(ไฟล์ .*0820000202.*\(ไฟล์ .*0630000303/);
+  await period.getByRole('button', { name: 'ช่วงถัดไป' }).click();
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-07-05');
+  await period.getByRole('button', { name: 'วันที่ติดต่อกันมากที่สุด' }).click();
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+
+  // An event on a lane of its own, typed in by hand.
+  const eventForm = page.getByRole('form', { name: 'เพิ่มเหตุการณ์' });
+  await eventForm.getByLabel('ชื่อแถวใหม่').fill('รับพัสดุ (สมมติ)');
+  await eventForm.getByLabel('วันเวลา').fill('2026-08-22T15:06');
+  await eventForm.getByLabel('ชื่อเหตุการณ์').fill('รับพัสดุที่สาขาจำลอง');
+  await eventForm.getByRole('button', { name: 'เพิ่มเหตุการณ์' }).click();
+  const eventList = page.getByRole('list', { name: 'เหตุการณ์ที่กรอก' });
+  await expect(eventList).toContainText('รับพัสดุที่สาขาจำลอง');
+  await expect(lanes).toHaveCount(6);
+  await expect(lanes.last()).toContainText('รับพัสดุ (สมมติ)');
+  await expect(table.getByRole('row').filter({ hasText: 'รับพัสดุที่สาขาจำลอง' })).toContainText('22/08/2026 15:06:00');
+  // Edited from its list; an end makes it a period.
+  await eventList.getByRole('button', { name: 'แก้ไข รับพัสดุที่สาขาจำลอง' }).click();
+  const editForm = page.getByRole('form', { name: 'แก้ไขเหตุการณ์' });
+  await editForm.getByLabel('ถึง (ถ้าเป็นช่วงเวลา)').fill('2026-08-22T15:00');
+  await editForm.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
+  await expect(editForm.getByRole('alert')).toHaveText('เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่ม');
+  await editForm.getByLabel('ถึง (ถ้าเป็นช่วงเวลา)').fill('2026-08-22T15:40');
+  await editForm.getByRole('button', { name: 'บันทึกการแก้ไข' }).click();
+  await expect(eventList.getByRole('listitem')).toHaveCount(1);
+  await expect(eventList).toContainText('22/08/2026 15:06 – 22/08/2026 15:40');
+
+  // A highlighted period.
+  const hlForm = page.getByRole('form', { name: 'เพิ่มไฮไลต์' });
+  await hlForm.getByLabel('ตั้งแต่').fill('2026-08-22T14:00');
+  await hlForm.getByLabel('ถึง').fill('2026-08-22T16:00');
+  await hlForm.getByLabel('ชื่อไฮไลต์').fill('ช่วงรับพัสดุ (สมมติ)');
+  await hlForm.getByRole('button', { name: 'เพิ่มไฮไลต์' }).click();
+  await expect(page.getByRole('list', { name: 'ไฮไลต์ที่กรอก' })).toContainText('ช่วงรับพัสดุ (สมมติ)');
+
+  // More lanes: a suggested contact, a handset typed in, then one taken off and the order changed.
+  const pick = page.getByLabel('เลือกแถวที่จะเพิ่ม');
+  const firstContact = await pick.locator('optgroup[label="คู่สายที่ติดต่อในช่วงที่แสดง"] option').first().getAttribute('value');
+  await pick.selectOption(firstContact!);
+  await page.getByRole('button', { name: 'เพิ่มแถว' }).click();
+  await expect(lanes).toHaveCount(7);
+  await page.getByLabel('ชนิดของแถวที่พิมพ์').selectOption('imei');
+  await page.getByLabel('เบอร์ IMEI หรือชื่อแถวที่จะเพิ่ม').fill('1234');
+  await page.getByRole('button', { name: 'เพิ่ม', exact: true }).click();
+  await expect(page.getByText('IMEI ต้องมีตัวเลขอย่างน้อย 14 หลัก')).toBeVisible();
+  await page.getByLabel('เบอร์ IMEI หรือชื่อแถวที่จะเพิ่ม').fill('3566660000303005');
+  await page.getByRole('button', { name: 'เพิ่ม', exact: true }).click();
+  await expect(lanes).toHaveCount(8);
+  await expect(lanes.last()).toContainText('356666000030302');
+  await expect(lanes.last()).toContainText('ใช้กับ 0630000303');
+  await page.getByRole('button', { name: 'นำแถว 0860000111 ออกจากผัง' }).click();
+  await expect(lanes).toHaveCount(7);
+  await page.getByRole('button', { name: 'เลื่อนแถว 0630000303 ขึ้น' }).click();
+  await expect(lanes.first()).toContainText('0810000101');
+  await expect(lanes.nth(1)).toContainText('0630000303');
+  await shot(page, 'swimlane-edited');
+
+  // The picture of the chart.
+  const png = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'บันทึกภาพ PNG' }).click();
+  const pic = await png;
+  expect(pic.suggestedFilename()).toBe('cdr-swimlane-2026-08-22.png');
+  const picPath = testInfo.outputPath('swimlane.png');
+  await pic.saveAs(picPath);
+  expect(readFileSync(picPath).subarray(1, 4).toString('latin1')).toBe('PNG');
+
+  // Nothing of it is kept by the browser; a backup keeps it all.
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  expect(stored).not.toContain('รับพัสดุ');
+  await page.getByRole('button', { name: 'สำรอง/กู้ไฟล์' }).click();
+  await page.getByRole('menu', { name: 'สำรองและกู้ไฟล์งาน' }).getByRole('menuitem', { name: /สำรองไฟล์/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'สำรองไฟล์งาน' });
+  await expect(dialog).toContainText('เหตุการณ์ 1 รายการ · ไฮไลต์ 1 ช่วง');
+  await dialog.getByLabel('ตั้งรหัสผ่านป้องกันไฟล์ (แนะนำ)').uncheck();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'บันทึกไฟล์สำรอง' }).click();
+  const path = testInfo.outputPath('timeline.cdrbak');
+  await (await download).saveAs(path);
+
+  await page.reload();
+  await page.getByTestId('file-input').setInputFiles(path);
+  const restore = page.getByRole('dialog', { name: 'กู้ไฟล์จากไฟล์สำรอง' });
+  await expect(restore).toContainText('เหตุการณ์ 1 รายการ · ไฮไลต์ 1 ช่วง');
+  await restore.getByRole('button', { name: 'กู้ไฟล์', exact: true }).click();
+  await openTab(page, 'ผังไทม์ไลน์');
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+  await expect(lanes).toHaveCount(7);
+  await expect(lanes.nth(1)).toContainText('0630000303');
+  await expect(page.getByRole('list', { name: 'เหตุการณ์ที่กรอก' })).toContainText('รับพัสดุที่สาขาจำลอง');
+  await expect(page.getByRole('list', { name: 'ไฮไลต์ที่กรอก' })).toContainText('ช่วงรับพัสดุ (สมมติ)');
+
+  // On a phone the page still fits the screen, once the chart has followed its new width.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot(page, 'mobile-swimlane');
   expect(errors).toEqual([]);
 });
 

@@ -9,6 +9,7 @@ import {
   summarizeSnapshot,
   writeBackup,
   type BackupHeader,
+  type BackupSummary,
   type RestoredBackup,
 } from '../lib/backup';
 import { hasContent } from '../lib/profiles';
@@ -158,7 +159,7 @@ export function BackupMenu() {
 }
 
 function BackupDialog({ onClose }: { onClose: () => void }) {
-  const { datasets, coordImport, makeSnapshot, markProfilesSaved, notify } = useStore();
+  const { datasets, coordImport, makeSnapshot, markBackupSaved, notify } = useStore();
   const encryptable = canEncrypt();
   const [protect, setProtect] = useState(encryptable);
   const [password, setPassword] = useState('');
@@ -187,7 +188,7 @@ function BackupDialog({ onClose }: { onClose: () => void }) {
     try {
       const blob = await writeBackup(snapshot, { password: protect ? password : undefined });
       downloadBlob(blob, backupFileName());
-      markProfilesSaved();
+      markBackupSaved();
       notify('info', `บันทึกไฟล์สำรองแล้ว (${fmtSize(blob.size)}${protect ? ' · มีรหัสผ่าน' : ' · ไม่มีรหัสผ่าน'})`);
       onClose();
     } catch (e) {
@@ -222,6 +223,8 @@ function BackupDialog({ onClose }: { onClose: () => void }) {
           <dd>{sum.profiles ? `${n(sum.profiles)} รายการ${sum.photos ? ` (มีรูป ${n(sum.photos)})` : ''}` : '—'}</dd>
           <dt>พิกัดเสาที่นำเข้า</dt>
           <dd>{coordImport ? `${n(sum.coords)} รายการ (${coordImport.name})` : '—'}</dd>
+          <dt>ผังไทม์ไลน์</dt>
+          <dd>{timelineText(sum)}</dd>
           <dt>การตั้งค่าการวิเคราะห์</dt>
           <dd>การตีความเวลา เกณฑ์กลางคืน ติดต่อถี่ และอื่น ๆ</dd>
         </dl>
@@ -308,7 +311,7 @@ async function load(file: File, password?: string): Promise<RestoredBackup> {
 
 /** Shown when a backup file is picked from the menu or dropped on the import area. */
 export function RestoreDialog() {
-  const { restoreRequest: file, requestRestore, restoreSession, datasets, profiles, profilesDirty, notify, settings } = useStore();
+  const { restoreRequest: file, requestRestore, restoreSession, datasets, profiles, profilesDirty, timeline, timelineDirty, notify, settings } = useStore();
   const [header, setHeader] = useState<BackupHeader>();
   const [result, setResult] = useState<RestoredBackup>();
   const [password, setPassword] = useState('');
@@ -372,7 +375,7 @@ export function RestoreDialog() {
   };
 
   const locked = !!header?.encryption && !result;
-  const current = { targets: datasets.length, profiles: Object.keys(profiles).length };
+  const current = { targets: datasets.length, profiles: Object.keys(profiles).length, events: timeline.events.length + timeline.highlights.length };
   const sum = result && summarizeSnapshot(result.snapshot);
 
   return (
@@ -433,6 +436,8 @@ export function RestoreDialog() {
               <dd>{sum.profiles ? `${n(sum.profiles)} รายการ${sum.photos ? ` (มีรูป ${n(sum.photos)})` : ''}` : '—'}</dd>
               <dt>พิกัดเสาที่นำเข้า</dt>
               <dd>{result.snapshot.coords ? `${n(sum.coords)} รายการ (${result.snapshot.coords.name})` : '—'}</dd>
+              <dt>ผังไทม์ไลน์</dt>
+              <dd>{timelineText(sum)}</dd>
               <dt>การตั้งค่าการวิเคราะห์</dt>
               <dd>ใช้ตามไฟล์สำรอง (ยกเว้นตัวเลือกแผนที่ออนไลน์ ซึ่งคงตามเครื่องนี้)</dd>
             </dl>
@@ -441,10 +446,12 @@ export function RestoreDialog() {
                 ข้ามรายการที่ใช้ไม่ได้ {n(result.skipped)} รายการ
               </p>
             )}
-            {(current.targets > 0 || current.profiles > 0) && (
+            {(current.targets > 0 || current.profiles > 0 || current.events > 0) && (
               <p className="note warn" style={{ margin: 0 }}>
-                งานที่เปิดอยู่ตอนนี้ (เป้าหมาย {n(current.targets)} ราย · ข้อมูลบุคคล {n(current.profiles)} รายการ) จะถูกแทนที่ด้วยข้อมูลจากไฟล์สำรอง
-                {profilesDirty && ' — ข้อมูลบุคคลที่ยังไม่ได้บันทึกจะหายไป'}
+                งานที่เปิดอยู่ตอนนี้ (เป้าหมาย {n(current.targets)} ราย · ข้อมูลบุคคล {n(current.profiles)} รายการ
+                {current.events > 0 && ` · เหตุการณ์และไฮไลต์ในผังไทม์ไลน์ ${n(current.events)} รายการ`}) จะถูกแทนที่ด้วยข้อมูลจากไฟล์สำรอง
+                {(profilesDirty || timelineDirty) &&
+                  ` — ${[profilesDirty && 'ข้อมูลบุคคล', timelineDirty && 'ผังไทม์ไลน์'].filter(Boolean).join('และ')}ที่ยังไม่ได้บันทึกจะหายไป`}
               </p>
             )}
           </>
@@ -468,4 +475,9 @@ export function RestoreDialog() {
       </div>
     </>
   );
+}
+
+function timelineText(sum: BackupSummary): string {
+  if (!sum.events && !sum.highlights) return '—';
+  return [sum.events && `เหตุการณ์ ${n(sum.events)} รายการ`, sum.highlights && `ไฮไลต์ ${n(sum.highlights)} ช่วง`].filter(Boolean).join(' · ');
 }

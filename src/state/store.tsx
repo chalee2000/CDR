@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isBackupFile, type SessionSnapshot } from '../lib/backup';
+import { EMPTY_TIMELINE, timelineHasContent, type TimelineSetup } from '../lib/caseTimeline';
 import { buildDataset } from '../lib/dataset';
 import { readWorkbook } from '../lib/io/readWorkbook';
 import { parseWorkbook, type SheetSuggestion } from '../lib/parsers';
@@ -65,6 +66,14 @@ interface Store {
   markProfilesSaved: () => void;
   profileEditor?: string;
   openProfileEditor: (number: string | undefined) => void;
+  /** The swimlane timeline's lanes, events and highlights — page memory only, like profiles. */
+  timeline: TimelineSetup;
+  /** Change the timeline; `view` marks a change of what is shown only (period, threshold), not case data. */
+  updateTimeline: (change: (t: TimelineSetup) => TimelineSetup, view?: 'view') => void;
+  /** Lanes, events or highlights changed since the last backup (or restore). */
+  timelineDirty: boolean;
+  /** A backup holding everything was just saved. */
+  markBackupSaved: () => void;
   /** Everything in the page, ready to write to a backup file. */
   makeSnapshot: () => SessionSnapshot;
   /** Replace the whole session with one read from a backup file. */
@@ -124,21 +133,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [profilesDirty, setProfilesDirty] = useState(false);
   const [profileEditor, setProfileEditor] = useState<string>();
   const [restoreRequest, setRestoreRequest] = useState<File>();
+  const [timeline, setTimeline] = useState<TimelineSetup>(EMPTY_TIMELINE);
+  const [timelineDirty, setTimelineDirty] = useState(false);
 
   const notify = useCallback((kind: 'error' | 'info', text: string) => {
     setMessages((m) => [...m, { id: ++msgSeq, kind, text }]);
   }, []);
 
-  // Unsaved person details would be lost with the page: let the browser ask.
+  // Unsaved person details or timeline entries would be lost with the page: let the browser ask.
+  const unsaved = profilesDirty || timelineDirty;
   useEffect(() => {
-    if (!profilesDirty) return;
+    if (!unsaved) return;
     const onLeave = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
-  }, [profilesDirty]);
+  }, [unsaved]);
+
+  const updateTimeline = useCallback((change: (t: TimelineSetup) => TimelineSetup, view?: 'view') => {
+    setTimeline(change);
+    if (!view) setTimelineDirty(true);
+  }, []);
 
   const saveProfile = useCallback((p: PersonProfile) => {
     setProfiles((cur) => {
@@ -283,6 +300,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSlots({});
     setLabels({});
     setDrawerPeer(undefined);
+    // The lanes and period picked belong to the files; events and highlights stay, like person details.
+    setTimeline((t) => ({ ...t, lanes: undefined, range: undefined }));
   }, []);
 
   const setSettings = useCallback((patch: Partial<Settings>) => {
@@ -312,8 +331,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
       profiles: Object.values(profiles),
       ...(coordImport ? { coords: { name: coordImport.name, entries: [...coordImport.coords].map(([key, [lat, lon]]): [string, number, number] => [key, lat, lon]) } } : {}),
+      ...(timelineHasContent(timeline) || timeline.range || timeline.gapHours ? { timeline } : {}),
     }),
-    [settings, files, datasets, profiles, coordImport],
+    [settings, files, datasets, profiles, coordImport, timeline],
   );
 
   const restoreSession = useCallback(
@@ -344,6 +364,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setQueue(unread);
       setProfiles(Object.fromEntries(s.profiles.map((p) => [p.number, p])));
       setProfilesDirty(false);
+      setTimeline(s.timeline ?? EMPTY_TIMELINE);
+      setTimelineDirty(false);
       setCoordImport(s.coords ? { name: s.coords.name, coords: new Map(s.coords.entries.map(([key, lat, lon]) => [key, [lat, lon]])) } : undefined);
       setDrawerPeer(undefined);
       setProfileEditor(undefined);
@@ -411,6 +433,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markProfilesSaved: () => setProfilesDirty(false),
     profileEditor,
     openProfileEditor: setProfileEditor,
+    timeline,
+    updateTimeline,
+    timelineDirty,
+    markBackupSaved: () => {
+      setProfilesDirty(false);
+      setTimelineDirty(false);
+    },
     makeSnapshot,
     restoreSession,
     restoreRequest,

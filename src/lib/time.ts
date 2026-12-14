@@ -157,3 +157,29 @@ export function fmtHours(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} ชม.`;
   return `${(h / 24).toFixed(1)} วัน`;
 }
+
+/** A span in days, hours and minutes: "12 ชม. 25 นาที", "3 วัน 2 ชม.", "45 นาที". */
+export function fmtSpan(ms: number): string {
+  const total = Math.max(0, Math.round(ms / MINUTE));
+  const d = Math.floor(total / 1440);
+  const h = Math.floor((total % 1440) / 60);
+  const m = total % 60;
+  if (d) return h ? `${d} วัน ${h} ชม.` : `${d} วัน`;
+  if (h) return m ? `${h} ชม. ${m} นาที` : `${h} ชม.`;
+  return `${m} นาที`;
+}
+
+/** "2026-08-22T14:05" for a datetime-local input (wall clock, UTC fields). */
+export function toLocalInput(ts: number): string {
+  const d = new Date(ts);
+  return `${dayKey(ts)}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+/** The time a datetime-local (or date) input holds, or NaN. */
+export function fromLocalInput(value: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value.trim());
+  if (!m) return NaN;
+  const [, y, mo, d, h = '0', mi = '0', s = '0'] = m;
+  const ts = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
+  return new Date(ts).getUTCDate() === +d ? ts : NaN;
+}
