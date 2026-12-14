@@ -683,6 +683,40 @@ test('swimlane timeline: lanes, events and highlights, a PNG, and a backup that 
   await pic.saveAs(picPath);
   expect(readFileSync(picPath).subarray(1, 4).toString('latin1')).toBe('PNG');
 
+  // Full screen: the period bar and the chart together, the lanes taller to fill it.
+  const chartImg = page.getByRole('img', { name: /^ผังไทม์ไลน์แบบแถว/ });
+  const normalH = (await chartImg.boundingBox())!.height;
+  await page.getByRole('button', { name: 'เต็มจอ', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'ออกจากเต็มจอ' })).toBeVisible();
+  expect(await page.evaluate(() => document.fullscreenElement?.classList.contains('sl-stage'))).toBe(true);
+  await expect.poll(async () => (await chartImg.boundingBox())!.height).toBeGreaterThan(normalH + 60);
+  await period.getByRole('button', { name: 'ช่วงถัดไป' }).click();
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-23');
+  await period.getByRole('button', { name: 'ช่วงก่อนหน้า' }).click();
+  await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
+  await shot(page, 'swimlane-full');
+  // Esc goes back, to the usual size.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'เต็มจอ', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect.poll(async () => (await chartImg.boundingBox())!.height).toBe(normalH);
+  // A double click on the chart, there and back.
+  await chartImg.dblclick({ position: { x: 600, y: 18 } });
+  await expect(page.getByRole('button', { name: 'ออกจากเต็มจอ' })).toBeVisible();
+  await chartImg.dblclick({ position: { x: 600, y: 18 } });
+  await expect(page.getByRole('button', { name: 'เต็มจอ', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // A lane clicked on a full screen leaves it to show that number's details.
+  await chartImg.dblclick({ position: { x: 600, y: 18 } });
+  await expect(page.getByRole('button', { name: 'ออกจากเต็มจอ' })).toBeVisible();
+  await expect.poll(async () => (await chartImg.boundingBox())!.height).toBeGreaterThan(normalH + 60);
+  await chartImg.click({ position: { x: 60, y: 50 } });
+  await expect(page.getByRole('dialog', { name: /0810000101/ })).toBeVisible();
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect(page.getByRole('button', { name: 'เต็มจอ', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
   // Nothing of it is kept by the browser; a backup keeps it all.
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   expect(stored).not.toContain('รับพัสดุ');

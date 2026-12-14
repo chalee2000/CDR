@@ -2228,3 +2228,42 @@ figure.chart {
   font-size: 14px;
   font-weight: 650;
 }
+
+/* The period bar and the chart, shown full screen together (button or double
+   click): the Fullscreen API, or a fixed overlay where the browser has none
+   for elements (iPhone). The chart takes the room left, its lanes taller. */
+.sl-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sl-stage.is-full {
+  box-sizing: border-box;
+  height: 100%;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--page);
+}
+
+.sl-stage.is-max {
+  position: fixed;
+  inset: 0;
+  z-index: 960;
+  height: auto;
+}
+
+.sl-stage.is-full > figure.card.chart {
+  flex: 1 1 0;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sl-stage.is-full .sl-fill {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}

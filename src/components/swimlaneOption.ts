@@ -76,6 +76,8 @@ export function describeLanes(lanes: LaneRef[], datasets: Dataset[], profiles: P
 }
 
 export const LANE_H = 62;
+/** The tallest a lane grows to fill a full screen. */
+const LANE_H_MAX = 160;
 export const HEAD_W = 200;
 const HEAD_W_COMPACT = 112;
 const TOP = 36;
@@ -83,6 +85,13 @@ const BOTTOM = 64;
 
 export function swimlaneHeight(lanes: number): number {
   return TOP + BOTTOM + Math.max(lanes, 1) * LANE_H;
+}
+
+/** The chart's height to fill `room` pixels (full screen): taller lanes, up to a limit; never shorter than usual. */
+export function swimlaneFit(lanes: number, room: number): number {
+  const n = Math.max(lanes, 1);
+  const laneH = Math.min(LANE_H_MAX, Math.max(LANE_H, Math.floor((room - TOP - BOTTOM) / n)));
+  return TOP + BOTTOM + n * laneH;
 }
 
 /** #rrggbb + alpha → rgba(). */
@@ -286,15 +295,16 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const photo = compact ? undefined : l.photo;
     const tx = photo ? 54 : compact ? 13 : 16;
     const tw = headW - tx - (compact ? 6 : 12);
+    // Everything in a lane sits by its line (y), so a taller lane (full screen) only adds room around it.
     const children: El[] = [
       { type: 'rect', silent: true, shape: { x: cs.x, y: top + 1, width: cs.width, height: h - 2 }, style: { fill: l.tint ? alpha(l.color, mode === 'light' ? 0.06 : 0.1) : 'rgba(0,0,0,0)' } },
       { type: 'line', silent: true, shape: { x1: cs.x, y1: y, x2: cs.x + cs.width, y2: y }, style: { stroke: alpha(l.color, 0.55), lineWidth: 1.5 } },
       // The header: a hover/click target over the whole of it, then what it shows.
       { type: 'rect', shape: { x: 0, y: top, width: headW - 6, height: h }, style: { fill: 'rgba(0,0,0,0)' }, cursor: l.number ? 'pointer' : 'default' },
-      { type: 'rect', silent: true, shape: { x: compact ? 4 : 6, y: top + 9, width: 3, height: h - 18, r: 1.5 }, style: { fill: l.color } },
-      { type: 'text', silent: true, style: text({ x: tx, y: top + 9, text: l.name, fontSize: compact ? 11.5 : 12.5, fontWeight: 600, fill: ch.ink, width: tw, overflow: 'truncate' }) },
-      ...(l.sub ? [{ type: 'text', silent: true, style: text({ x: tx, y: top + 26, text: l.sub, fontSize: compact ? 10 : 11, fill: ch.ink2, width: tw, overflow: 'truncate' }) }] : []),
-      { type: 'text', silent: true, style: text({ x: tx, y: top + (l.sub ? 41 : 26), text: l.role, fontSize: compact ? 10 : 10.5, fill: ch.muted, width: tw, overflow: 'truncate' }) },
+      { type: 'rect', silent: true, shape: { x: compact ? 4 : 6, y: y - 22, width: 3, height: 44, r: 1.5 }, style: { fill: l.color } },
+      { type: 'text', silent: true, style: text({ x: tx, y: y - 22, text: l.name, fontSize: compact ? 11.5 : 12.5, fontWeight: 600, fill: ch.ink, width: tw, overflow: 'truncate' }) },
+      ...(l.sub ? [{ type: 'text', silent: true, style: text({ x: tx, y: y - 5, text: l.sub, fontSize: compact ? 10 : 11, fill: ch.ink2, width: tw, overflow: 'truncate' }) }] : []),
+      { type: 'text', silent: true, style: text({ x: tx, y: y + (l.sub ? 10 : -5), text: l.role, fontSize: compact ? 10 : 10.5, fill: ch.muted, width: tw, overflow: 'truncate' }) },
     ];
     if (photo) {
       children.push({
@@ -379,11 +389,10 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const li = index.get(g.lane)!;
     const [x1, y] = center(api, g.from, li);
     const x2 = center(api, g.to, li)[0];
-    const top = y - band(api) / 2;
     const width = Math.max(x2 - x1, 1);
     // Below the row of site names, around the lane's line.
     const children: El[] = [
-      { type: 'rect', shape: { x: x1, y: top + 24, width, height: LANE_H - 31, r: 3 }, style: { fill: hatch(alpha(ch.muted, 0.45), alpha(ch.muted, 0.15)), stroke: alpha(ch.muted, 0.7), lineWidth: 1, lineDash: [3, 3] } },
+      { type: 'rect', shape: { x: x1, y: y - 7, width, height: 31, r: 3 }, style: { fill: hatch(alpha(ch.muted, 0.45), alpha(ch.muted, 0.15)), stroke: alpha(ch.muted, 0.7), lineWidth: 1, lineDash: [3, 3] } },
     ];
     // Centred in the part on screen, else to one side, away from the arrows; just the length when the words do not fit.
     const left = Math.max(x1, cs.x);
@@ -411,13 +420,12 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
     const li = index.get(s.lane)!;
     const [x1, y] = center(api, s.from, li);
     const x2 = Math.max(center(api, s.to, li)[0], x1 + 2);
-    const top = y - band(api) / 2;
-    const children: El[] = [{ type: 'rect', shape: { x: x1, y: top + 5, width: x2 - x1, height: 3, r: 1.5 }, style: { fill: alpha(ch.muted, s.shade ? 0.6 : 0.32) } }];
+    const children: El[] = [{ type: 'rect', shape: { x: x1, y: y - 26, width: x2 - x1, height: 3, r: 1.5 }, style: { fill: alpha(ch.muted, s.shade ? 0.6 : 0.32) } }];
     // Named from where the run starts (or the chart's left edge) up to where the next one does.
     const left = Math.max(x1, cs.x);
     const w = Math.min(measure(s.label, 10), center(api, s.next, li)[0] - left - 6, 220);
     if (w >= 30) {
-      const b = take([[left, top + 10, left + w, top + 22]], cs);
+      const b = take([[left, y - 21, left + w, y - 9]], cs);
       if (b) onTop.push(label(b, s.label, 10, ch.muted, 400, false));
     }
     return { type: 'group', children };
@@ -465,7 +473,23 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
       const between: number[] = [];
       for (let i = Math.min(fi, ti); i < Math.max(fi, ti); i++) between.push((center(api, l.ts, i)[1] + center(api, l.ts, i + 1)[1]) / 2);
       between.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid));
-      const ys = [...between, mid, y1 + (y2 - y1) / 4, y1 + ((y2 - y1) * 3) / 4];
+      // Taller lanes (full screen) leave room for more rows of labels between
+      // them: as many as fit below the upper lane's hatching and above the
+      // lower lane's site names.
+      const h = band(api);
+      const rows = (b: number) => {
+        const out = [b];
+        for (let k = 1; ; k++) {
+          const up = b - 17 * k;
+          const down = b + 17 * k;
+          const upFits = up - 8 >= b - (h / 2 - 24);
+          const downFits = down + 8 <= b + (h / 2 - 26);
+          if (upFits) out.push(up);
+          if (downFits) out.push(down);
+          if (!upFits && !downFits) return out;
+        }
+      };
+      const ys = [...between.flatMap(rows), mid, y1 + (y2 - y1) / 4, y1 + ((y2 - y1) * 3) / 4];
       const b = take(
         ys.flatMap((y) => [
           [x + 4, y - 8, x + 4 + w, y + 8] as Box,

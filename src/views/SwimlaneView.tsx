@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ECharts } from 'echarts/core';
 import { siteLabelOf } from '../lib/analysis/locations';
 import { recordWhat } from '../lib/analysis/mapLines';
@@ -37,7 +37,7 @@ import { ChartCard, EChart } from '../components/Chart';
 import { DataTable, type Column } from '../components/DataTable';
 import { Caveat, Section } from '../components/bits';
 import { downloadDataUrl } from '../components/download';
-import { describeLanes, swimlaneHeight, swimlaneLegend, swimlaneOption } from '../components/swimlaneOption';
+import { describeLanes, swimlaneFit, swimlaneHeight, swimlaneLegend, swimlaneOption } from '../components/swimlaneOption';
 import { useEffectiveTheme, useStore } from '../state/store';
 
 /** One line of the sequence table under the chart. */
@@ -52,6 +52,12 @@ interface SeqRow {
 }
 
 const NEW_LANE = '__new';
+
+/** native: the Fullscreen API; css: a fixed overlay where the API is missing (iPhone). */
+type Full = 'off' | 'native' | 'css';
+
+/** How long a click on the chart waits for a second one (a double click shows it full screen). */
+const DBL_WAIT_MS = 250;
 
 export function SwimlaneView() {
   const { datasets, settings, profiles, timeline, updateTimeline, openPeer, notify } = useStore();
@@ -256,18 +262,88 @@ export function SwimlaneView() {
     const url = chartRef.current?.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: CHROME[mode].surface, excludeComponents: ['dataZoom'] });
     if (url) downloadDataUrl(url, `cdr-swimlane-${dayKey(from)}${isWholeDay ? '' : `-${toLocalInput(from).slice(11).replace(':', '')}`}.png`);
   };
+  // ------------------------------------------------------------ full screen
+  // The period bar and the chart go full screen together, the lanes taller to fill it.
+  const stage = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState<Full>('off');
+  const [room, setRoom] = useState(0);
+  const exitFull = useCallback(() => {
+    if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen().catch(() => undefined);
+    setFull('off');
+  }, []);
+  const enterFull = () => {
+    const el = stage.current;
+    if (!el) return;
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => setFull('css'));
+    else setFull('css');
+  };
+  const toggleFull = () => (full === 'off' ? enterFull() : exitFull());
+  /** Leaves full screen, then does `fn` (what it opens is outside the full-screen part). */
+  const leaveFullThen = (fn: () => void) => {
+    const el = stage.current;
+    if (el && document.fullscreenElement === el) {
+      document.addEventListener('fullscreenchange', fn, { once: true });
+      document.exitFullscreen().catch(() => {
+        document.removeEventListener('fullscreenchange', fn);
+        fn();
+      });
+    } else fn();
+    setFull('off');
+  };
+  useEffect(() => {
+    const on = () => setFull((f) => (stage.current && document.fullscreenElement === stage.current ? 'native' : f === 'native' ? 'off' : f));
+    document.addEventListener('fullscreenchange', on);
+    return () => {
+      document.removeEventListener('fullscreenchange', on);
+      // Leaving the tab ends full screen too.
+      if (document.fullscreenElement?.classList.contains('sl-stage')) void document.exitFullscreen().catch(() => undefined);
+    };
+  }, []);
+  useEffect(() => {
+    if (full === 'off') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      exitFull();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [full, exitFull]);
+  // The room left for the chart on the full screen.
+  useEffect(() => {
+    const el = fill.current;
+    if (!el || full === 'off') return;
+    const measure = () => setRoom(el.clientHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [full]);
+
+  // A click waits briefly, so that double-clicking does not also open what is under the pointer.
+  const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(pending.current), []);
   const onChartClick = (p: { data?: unknown; dataType?: string; event?: { event?: MouseEvent } } & { seriesId?: string; dataIndex?: number }) => {
-    if (p.dataIndex == null) return;
+    const i = p.dataIndex;
+    if (i == null) return;
+    let act: (() => void) | undefined;
     if (p.seriesId === 'lanes') {
-      const n = views[p.dataIndex]?.number;
-      if (n) openPeer(n);
+      const n = views[i]?.number;
+      if (n) act = () => openPeer(n);
     } else if (p.seriesId === 'marks') {
-      const peer = drawn.marks[p.dataIndex]?.it.peer;
-      if (peer) openPeer(peer);
+      const peer = drawn.marks[i]?.it.peer;
+      if (peer) act = () => openPeer(peer);
     } else if (p.seriesId === 'events') {
-      const e = drawn.events[p.dataIndex];
-      if (e) editEvent(e);
+      const e = drawn.events[i];
+      if (e) act = () => editEvent(e);
     }
+    clearTimeout(pending.current);
+    if (act) pending.current = setTimeout(() => leaveFullThen(act), DBL_WAIT_MS);
+  };
+  const onChartDblClick = () => {
+    clearTimeout(pending.current);
+    toggleFull();
   };
 
   // ------------------------------------------------------------ sequence table
@@ -325,90 +401,101 @@ export function SwimlaneView() {
 
   return (
     <>
-      <div className="card sl-toolbar" role="group" aria-label="ช่วงเวลาที่แสดง">
-        <div className="btn-group">
-          <button className="btn small" type="button" onClick={() => shift(-1)} aria-label="ช่วงก่อนหน้า" title="ช่วงก่อนหน้า">
-            ◀
-          </button>
-          <button className="btn small" type="button" onClick={() => shift(1)} aria-label="ช่วงถัดไป" title="ช่วงถัดไป">
-            ▶
-          </button>
-        </div>
-        <label className="field inline">
-          <span>วันที่</span>
-          <input className="input" type="date" value={dayKey(from)} min={dayKey(span.lo)} max={dayKey(span.hi)} onChange={(e) => pickDay(e.target.value)} />
-        </label>
-        <label className="field inline">
-          <span>ตั้งแต่</span>
-          <input
-            className="input"
-            type="datetime-local"
-            value={toLocalInput(from)}
-            min={minInput}
-            max={maxInput}
-            onChange={(e) => {
-              const a = fromLocalInput(e.target.value);
-              setRange(a, a < to ? to : a + width);
-            }}
-          />
-        </label>
-        <label className="field inline">
-          <span>ถึง</span>
-          <input className="input" type="datetime-local" value={toLocalInput(to)} onChange={(e) => setRange(from, fromLocalInput(e.target.value))} />
-        </label>
-        <div className="seg" role="group" aria-label="ช่วงสำเร็จรูป">
-          <button type="button" aria-pressed={isWholeDay} onClick={() => setRange(startOfDay(from), startOfDay(from) + DAY)}>
-            ทั้งวัน
-          </button>
-          <button type="button" onClick={() => setRange(startOfDay(from) - DAY, startOfDay(from) + 2 * DAY)}>
-            3 วัน
-          </button>
-          <button type="button" aria-pressed={from === startOfDay(span.lo) && to === startOfDay(span.hi) + DAY} onClick={() => setRange(startOfDay(span.lo), startOfDay(span.hi) + DAY)}>
-            ทุกวันที่มีข้อมูล
-          </button>
-          {busiest && (
-            <button type="button" title="วันที่มีลูกศรระหว่างแถวในผังมากที่สุด" onClick={() => setRange(Date.parse(`${busiest}T00:00:00Z`), Date.parse(`${busiest}T00:00:00Z`) + DAY)}>
-              วันที่ติดต่อกันมากที่สุด
+      <div ref={stage} className={`sl-stage${full !== 'off' ? ' is-full' : ''}${full === 'css' ? ' is-max' : ''}`}>
+        <div className="card sl-toolbar" role="group" aria-label="ช่วงเวลาที่แสดง">
+          <div className="btn-group">
+            <button className="btn small" type="button" onClick={() => shift(-1)} aria-label="ช่วงก่อนหน้า" title="ช่วงก่อนหน้า">
+              ◀
             </button>
-          )}
+            <button className="btn small" type="button" onClick={() => shift(1)} aria-label="ช่วงถัดไป" title="ช่วงถัดไป">
+              ▶
+            </button>
+          </div>
+          <label className="field inline">
+            <span>วันที่</span>
+            <input className="input" type="date" value={dayKey(from)} min={dayKey(span.lo)} max={dayKey(span.hi)} onChange={(e) => pickDay(e.target.value)} />
+          </label>
+          <label className="field inline">
+            <span>ตั้งแต่</span>
+            <input
+              className="input"
+              type="datetime-local"
+              value={toLocalInput(from)}
+              min={minInput}
+              max={maxInput}
+              onChange={(e) => {
+                const a = fromLocalInput(e.target.value);
+                setRange(a, a < to ? to : a + width);
+              }}
+            />
+          </label>
+          <label className="field inline">
+            <span>ถึง</span>
+            <input className="input" type="datetime-local" value={toLocalInput(to)} onChange={(e) => setRange(from, fromLocalInput(e.target.value))} />
+          </label>
+          <div className="seg" role="group" aria-label="ช่วงสำเร็จรูป">
+            <button type="button" aria-pressed={isWholeDay} onClick={() => setRange(startOfDay(from), startOfDay(from) + DAY)}>
+              ทั้งวัน
+            </button>
+            <button type="button" onClick={() => setRange(startOfDay(from) - DAY, startOfDay(from) + 2 * DAY)}>
+              3 วัน
+            </button>
+            <button type="button" aria-pressed={from === startOfDay(span.lo) && to === startOfDay(span.hi) + DAY} onClick={() => setRange(startOfDay(span.lo), startOfDay(span.hi) + DAY)}>
+              ทุกวันที่มีข้อมูล
+            </button>
+            {busiest && (
+              <button type="button" title="วันที่มีลูกศรระหว่างแถวในผังมากที่สุด" onClick={() => setRange(Date.parse(`${busiest}T00:00:00Z`), Date.parse(`${busiest}T00:00:00Z`) + DAY)}>
+                วันที่ติดต่อกันมากที่สุด
+              </button>
+            )}
+          </div>
+          <label className="field inline">
+            <span>แรเงาช่วงไม่มีบันทึก ≥</span>
+            <select className="input" value={gapHours} onChange={(e) => updateTimeline((t) => ({ ...t, gapHours: Number(e.target.value) }), 'view')}>
+              {GAP_HOUR_CHOICES.map((h) => (
+                <option key={h} value={h}>
+                  {h} ชม.
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-        <label className="field inline">
-          <span>แรเงาช่วงไม่มีบันทึก ≥</span>
-          <select className="input" value={gapHours} onChange={(e) => updateTimeline((t) => ({ ...t, gapHours: Number(e.target.value) }), 'view')}>
-            {GAP_HOUR_CHOICES.map((h) => (
-              <option key={h} value={h}>
-                {h} ชม.
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
 
-      <ChartCard
-        title="ผังไทม์ไลน์"
-        sub={
-          <>
-            {fmtDateTime(from, year).slice(0, -3)} – {fmtDateTime(to, year).slice(0, -3)} · ลูกศรระหว่างแถว {fmtInt(linkCount)} · ติดต่อกับเลขนอกผัง {fmtInt(drawn.marks.length)} · ช่วงไม่มีบันทึก{' '}
-            {fmtInt(chart.gaps.filter((g) => keys.has(g.lane)).length)} · หมุนล้อเมาส์หรือลากแถบด้านล่างเพื่อซูม · คลิกชื่อแถวหรือจุดเพื่อดูรายละเอียดคู่สาย
-          </>
-        }
-        legend={swimlaneLegend(mode)}
-        actions={
-          <button className="btn small" type="button" onClick={savePng}>
-            บันทึกภาพ PNG
-          </button>
-        }
-      >
-        <EChart
-          option={drawn.option}
-          height={swimlaneHeight(lanes.length)}
-          label="ผังไทม์ไลน์แบบแถว: การโทรและ SMS ระหว่างเป้าหมายและคู่สายตามเวลา"
-          merge
-          resetKey={`${from}:${to}:${lanes.map(laneKey).join('|')}:${mode}:${compact}`}
-          onReady={(c) => (chartRef.current = c)}
-          onClick={onChartClick}
-        />
-      </ChartCard>
+        <ChartCard
+          title="ผังไทม์ไลน์"
+          sub={
+            <>
+              {fmtDateTime(from, year).slice(0, -3)} – {fmtDateTime(to, year).slice(0, -3)} · ลูกศรระหว่างแถว {fmtInt(linkCount)} · ติดต่อกับเลขนอกผัง {fmtInt(drawn.marks.length)} · ช่วงไม่มีบันทึก{' '}
+              {fmtInt(chart.gaps.filter((g) => keys.has(g.lane)).length)} · หมุนล้อเมาส์หรือลากแถบด้านล่างเพื่อซูม · คลิกชื่อแถวหรือจุดเพื่อดูรายละเอียดคู่สาย ·{' '}
+              {full === 'off' ? 'ดับเบิลคลิกผังเพื่อดูเต็มจอ' : 'ดับเบิลคลิกผังหรือกด Esc เพื่อกลับ'}
+            </>
+          }
+          legend={swimlaneLegend(mode)}
+          actions={
+            <>
+              <button className="btn small" type="button" onClick={toggleFull} title={full === 'off' ? 'หรือดับเบิลคลิกที่ผัง · กด Esc เพื่อกลับ' : 'หรือดับเบิลคลิกที่ผัง หรือกด Esc'}>
+                {full === 'off' ? 'เต็มจอ' : 'ออกจากเต็มจอ'}
+              </button>
+              <button className="btn small" type="button" onClick={savePng}>
+                บันทึกภาพ PNG
+              </button>
+            </>
+          }
+        >
+          <div ref={fill} className="sl-fill">
+            <EChart
+              option={drawn.option}
+              height={full !== 'off' && room > 0 ? swimlaneFit(lanes.length, room) : swimlaneHeight(lanes.length)}
+              label="ผังไทม์ไลน์แบบแถว: การโทรและ SMS ระหว่างเป้าหมายและคู่สายตามเวลา"
+              merge
+              resetKey={`${from}:${to}:${lanes.map(laneKey).join('|')}:${mode}:${compact}`}
+              onReady={(c) => (chartRef.current = c)}
+              onClick={onChartClick}
+              onDblClick={onChartDblClick}
+            />
+          </div>
+        </ChartCard>
+      </div>
 
       <div className="grid two">
         <Section
