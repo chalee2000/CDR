@@ -6,6 +6,8 @@ import { DEFAULT_SETTINGS, type Dataset } from '../../src/lib/types';
 import { busiestDay, contactsBetween, defaultLanes, handsetOf, handsetsBetween, laneKey, swimlane, targetLanes, type LaneRef } from '../../src/lib/analysis/swimlane';
 import { dayKey } from '../../src/lib/time';
 import { describeLanes, swimlaneOption } from '../../src/components/swimlaneOption';
+import { CATEGORICAL, CHROME } from '../../src/lib/palette';
+import type { PersonProfile, ProfileMap } from '../../src/lib/profiles';
 
 const settings = DEFAULT_SETTINGS;
 const datasets: Dataset[] = generateSamples().map((wb, i) => {
@@ -174,5 +176,25 @@ describe('swimlane chart drawing', () => {
     const earlySite = chart.sites.filter((s) => lanes.some((l) => laneKey(l) === s.lane)).findIndex((s) => s.to < z0 - 86_400_000);
     expect(earlySite).toBeGreaterThanOrEqual(0);
     expect(render('sites', earlySite)).toBeNull();
+  });
+
+  it('gives each person a colour of their own, one person one colour, grey once the colours run out', () => {
+    const P = CATEGORICAL.light;
+    const colors = (refs: LaneRef[], profiles: ProfileMap = {}) => describeLanes(refs, datasets, profiles, new Map(), 'light').map((v) => v.color);
+    const contacts = lanes.slice(3).map((l) => l.id);
+    expect(contacts.sort()).toEqual([X1, X2].sort());
+    // Targets keep their files' colours; the contacts take the slots no file uses, in lane order.
+    expect(colors(lanes)).toEqual([P[0], P[1], P[2], P[3], P[4]]);
+    // Invented profiles: one ID card on both contacts, or a contact named as target A.
+    const person = (number: string, more: Partial<PersonProfile>): PersonProfile => ({ number, updatedAt: 0, ...more });
+    const sameId = { [X1]: person(X1, { nationalId: '1111111111119' }), [X2]: person(X2, { nationalId: '1111111111119' }) };
+    expect(colors(lanes, sameId).slice(3)).toEqual([P[3], P[3]]);
+    const asA = { [SAMPLE_TARGETS.A]: person(SAMPLE_TARGETS.A, { firstName: 'นายสมมติ', lastName: 'หนึ่ง' }), [lanes[3].id]: person(lanes[3].id, { firstName: 'นายสมมติ', lastName: ' หนึ่ง' }) };
+    expect(colors(lanes, asA).slice(3)).toEqual([P[0], P[3]]);
+    // Seven contacts, five colours left: the last two are grey (never a colour twice).
+    const many: LaneRef[] = [...lanes.slice(0, 3), ...Array.from({ length: 7 }, (_, i) => ({ kind: 'number' as const, id: `089000070${i}` }))];
+    const seven = colors(many).slice(3);
+    expect(seven.slice(0, 5)).toEqual(P.slice(3));
+    expect(seven.slice(5)).toEqual([CHROME.light.ink2, CHROME.light.ink2]);
   });
 });

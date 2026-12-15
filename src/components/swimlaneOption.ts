@@ -4,7 +4,7 @@ import { recordWhat } from '../lib/analysis/mapLines';
 import type { LaneLink, LaneMark, LaneRef, Swimlane } from '../lib/analysis/swimlane';
 import type { CaseEvent, Highlight } from '../lib/caseTimeline';
 import { CATEGORICAL, slotColor, type ThemeMode } from '../lib/palette';
-import { personName, type ProfileMap } from '../lib/profiles';
+import { personName, type PersonProfile, type ProfileMap } from '../lib/profiles';
 import { fmtDate, fmtDateTime, fmtSeconds, fmtSpan, fmtTime, type YearStyle } from '../lib/time';
 import type { Dataset } from '../lib/types';
 import { chrome } from './Chart';
@@ -34,11 +34,41 @@ export interface LaneView {
   number?: string;
 }
 
-/** Names, colours and roles for the lanes; `handsets` maps an IMEI to the targets that used it. */
+/** Who a number belongs to, from its person profile: the ID card number, else the full name; undefined when unknown. */
+function personOf(p: PersonProfile | undefined): string | undefined {
+  if (p?.nationalId) return `id:${p.nationalId}`;
+  const name = personName(p)?.replace(/\s+/g, ' ');
+  return name ? `name:${name}` : undefined;
+}
+
+/**
+ * Names, colours and roles for the lanes; `handsets` maps an IMEI to the targets that used it.
+ *
+ * A target keeps its file's colour, as everywhere in the app. A contact takes
+ * a colour of its own, so the arrows of different people differ: the
+ * palette's slots no file uses, in order, down the lanes; once they run out,
+ * grey (never a slot twice). One person keeps one colour on every lane (by
+ * ID card number, else name), a target's when the contact is a target too.
+ */
 export function describeLanes(lanes: LaneRef[], datasets: Dataset[], profiles: ProfileMap, handsets: Map<string, string[]>, mode: ThemeMode): LaneView[] {
   const ch = chrome(mode);
   const byTarget = new Map<string, Dataset>();
   for (const d of [...datasets].sort((a, b) => a.slot - b.slot)) if (!byTarget.has(d.target)) byTarget.set(d.target, d);
+  const colorOf = new Map<string, string>();
+  for (const d of byTarget.values()) {
+    const who = personOf(profiles[d.target]);
+    if (who && !colorOf.has(who)) colorOf.set(who, slotColor(d.slot, mode));
+  }
+  const taken = new Set(datasets.map((d) => d.slot));
+  const free = CATEGORICAL[mode].filter((_, i) => !taken.has(i));
+  const contactColor = (number: string) => {
+    const who = personOf(profiles[number]);
+    const known = who && colorOf.get(who);
+    if (known) return known;
+    const color = free.shift() ?? ch.ink2;
+    if (who) colorOf.set(who, color);
+    return color;
+  };
   return lanes.map((ref) => {
     const key = `${ref.kind}:${ref.id}`;
     if (ref.kind === 'number') {
@@ -52,7 +82,7 @@ export function describeLanes(lanes: LaneRef[], datasets: Dataset[], profiles: P
         name,
         sub: name !== ref.id ? ref.id : undefined,
         role: ds ? (alias && personName(p) ? `เป้าหมาย · ${alias}` : 'เป้าหมาย') : 'คู่สาย',
-        color: ds ? slotColor(ds.slot, mode) : ch.ink2,
+        color: ds ? slotColor(ds.slot, mode) : contactColor(ref.id),
         tint: !!ds,
         photo: p?.photo,
         number: ref.id,
@@ -605,7 +635,7 @@ export function swimlaneOption(input: SwimlaneInput): SwimlaneChart {
 export function swimlaneLegend(mode: ThemeMode): { color: string; label: string; shape?: 'rect' | 'line' | 'dot' }[] {
   const ch = chrome(mode);
   return [
-    { color: ch.ink2, label: 'ลูกศร = โทร (จากผู้โทรถึงผู้รับ) · เส้นประ = SMS · จุดประจาง = ไม่ได้รับสาย', shape: 'line' },
+    { color: ch.ink2, label: 'ลูกศร = โทร (จากผู้โทรถึงผู้รับ สีตามผู้โทร) · เส้นประ = SMS · จุดประจาง = ไม่ได้รับสาย', shape: 'line' },
     { color: ch.ink2, label: 'จุดบนแถว = ติดต่อกับเลขที่ไม่อยู่ในผัง (● โทร ■ SMS ○ ไม่ได้รับ)', shape: 'dot' },
     { color: alpha(ch.muted, 0.5), label: 'แถบลาย = ไม่มีบันทึก · ชื่อตัวเล็กบนแถว = เสาที่ใช้', shape: 'rect' },
     { color: ch.ink, label: '◆ เหตุการณ์ที่กรอกเอง', shape: 'rect' },

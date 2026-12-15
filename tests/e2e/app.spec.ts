@@ -599,6 +599,9 @@ test('swimlane timeline: lanes, events and highlights, a PNG, and a backup that 
   await expect(period.getByLabel('วันที่')).toHaveValue('2026-08-22');
   await expect(lanes).toHaveCount(5);
   await expect(lanes.nth(3)).toContainText('คู่สาย');
+  // A colour per person, the contacts too, so their arrows tell apart.
+  const bars = await lanes.locator('.lane-bar').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
+  expect(new Set(bars).size).toBe(5);
   await expect(table).toContainText('ไม่มีบันทึก');
   await shot(page, 'swimlane-day');
   // Taking lanes off, or putting the default ones back, keeps the day on screen.
