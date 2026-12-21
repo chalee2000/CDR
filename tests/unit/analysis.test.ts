@@ -9,14 +9,14 @@ import { coLocations, commonContacts, directLinks, relayChains, sharedDevices } 
 import { deviceStats } from '../../src/lib/analysis/devices';
 import { activeInteractions } from '../../src/lib/dataset';
 import { areaKey, areaPoint, CoordResolver, homeWorkCandidates, peerSites, siteStats, stays, type PeerSite } from '../../src/lib/analysis/locations';
-import { peerSiteLines, siteLines } from '../../src/lib/analysis/mapLines';
+import { peerSiteLines, recordWhat, siteLines } from '../../src/lib/analysis/mapLines';
 import { buildNetwork, DEFAULT_NETWORK_OPTIONS, egoNetwork } from '../../src/lib/analysis/network';
 import { summarize } from '../../src/lib/analysis/summary';
 import { dailySeries, hourProfile, silences } from '../../src/lib/analysis/temporal';
 import { allBursts, burstNetwork, burstPeers, findBursts, simultaneousBursts } from '../../src/lib/analysis/bursts';
 import { analysisTables, exportAnalysisXlsx } from '../../src/lib/export/excel';
 import { toCsv } from '../../src/lib/export/csv';
-import { dayKey, fmtSeconds } from '../../src/lib/time';
+import { dayKey, fmtDateTime, fmtSeconds } from '../../src/lib/time';
 
 const settings = DEFAULT_SETTINGS;
 const datasets: Dataset[] = generateSamples().map((wb, i) => {
@@ -141,6 +141,36 @@ describe('per-target analysis', () => {
     // The target's own place: the time talked there.
     const site = siteStats(C, settings, new CoordResolver()).find((x) => x.calls > 0)!;
     expect(siteLines(site, C.target, named, 'ce').some((l) => l.startsWith('เวลาสนทนารวม') && l.endsWith(`จาก ${site.calls.toLocaleString('th-TH')} สาย`))).toBe(true);
+  });
+
+  it('lists each record with the other party on a place of the target with at most five records', () => {
+    const at = (ts: number) => fmtDateTime(ts, 'ce');
+    const sitesB = siteStats(B, settings, new CoordResolver());
+    // A few records: each one with its time, the other party (and the name typed in for it) and its seconds.
+    const few = sitesB.find((s) => s.label === 'ตลาดจำลองจตุจักร')!;
+    expect(few.count).toBe(4);
+    const peer = few.items.find((it) => it.peer)!.peer!;
+    const named = (n: string) => (n === peer ? `${n} นายสมมติ ทดสอบ` : n);
+    const lines = siteLines(few, B.target, named, 'ce');
+    const listed = lines.filter((l) => l.startsWith('•'));
+    expect(listed).toEqual(few.items.map((it) => `• ${at(it.ts)} · ${named(it.peer!)} · ${recordWhat(it)}`));
+    expect(listed.some((l) => l.includes(`${peer} นายสมมติ ทดสอบ · `))).toBe(true);
+    expect(lines).toContain(`ครั้งแรก ${at(few.firstTs)}`);
+    // One record: its time and the other party, in place of the first and last.
+    const one = sitesB.find((s) => s.label === 'ปั๊มจำลองชัยนาท')!;
+    const it = one.items[0];
+    const oneLines = siteLines(one, B.target, named, 'ce');
+    expect(oneLines).toContain(`เวลา ${at(it.ts)} · คู่สาย ${it.peer} · ${recordWhat(it)}`);
+    expect(oneLines.some((l) => l.startsWith('ครั้งแรก') || l.startsWith('เวลาสนทนารวม'))).toBe(false);
+    // Internet use has no other party.
+    const net = siteStats(C, settings, new CoordResolver()).find((s) => s.count <= 5 && s.dataCount > 0)!;
+    const netLines = siteLines(net, C.target, named, 'ce').filter((l) => l.startsWith('•'));
+    expect(netLines).toHaveLength(net.count);
+    expect(netLines.filter((l) => l.endsWith(' · อินเทอร์เน็ต') && !/\d{9,}/.test(l))).toHaveLength(net.dataCount);
+    // More than five: no list, as before.
+    const busy = sitesB.find((s) => s.count > 5)!;
+    expect(busy.items).toHaveLength(5);
+    expect(siteLines(busy, B.target, named, 'ce').some((l) => l.startsWith('•'))).toBe(false);
   });
 
   it('places sites without coordinates at their subdistrict, else district, else province', () => {

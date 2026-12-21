@@ -1,7 +1,7 @@
 import { interactionLabel } from '../labels';
 import { fmtDateTime, fmtSeconds, type YearStyle } from '../time';
 import type { Interaction } from '../types';
-import type { PeerSite, SiteStat } from './locations';
+import { SITE_ITEMS, type PeerSite, type SiteStat } from './locations';
 
 /** At most this many records listed on a place's popup. */
 const SHOWN = 6;
@@ -46,13 +46,27 @@ export function peerSiteLines(s: PeerSite, target: string, named: (n: string) =>
   ];
 }
 
-/** The popup of one of the target's own places: whose, the area, how many records, the time talked there, the first and last times. */
+/** Who a record of the target's was with, and what it was: "0860000111 name · โทรออก · ใช้สาย 45 วินาที"; data use has no other party. */
+function withWhom(it: Interaction, named: (n: string) => string): string {
+  return it.service === 'data' || !it.peer ? recordWhat(it) : `${named(it.peer)} · ${recordWhat(it)}`;
+}
+
+/**
+ * The popup of one of the target's own places: whose, the area, how many records,
+ * the time talked there, the first and last times. With at most `SITE_ITEMS`
+ * records, each one is listed with its time and the other party; one record
+ * gives its time in place of the first and last.
+ */
 export function siteLines(s: SiteStat, target: string, named: (n: string) => string, year: YearStyle): string[] {
+  const head = [`เป้าหมาย ${named(target)}`, [s.tumbol, s.amphur, s.province].filter(Boolean).join(' · '), `${n(s.count)} รายการ (${s.days} วัน) · กลางคืน ${n(s.nightCount)}`];
+  if (s.count === 1 && s.items.length === 1) {
+    const it = s.items[0];
+    return [...head, `เวลา ${fmtDateTime(it.ts, year)} · ${it.service === 'data' || !it.peer ? recordWhat(it) : `คู่สาย ${withWhom(it, named)}`}`];
+  }
   return [
-    `เป้าหมาย ${named(target)}`,
-    [s.tumbol, s.amphur, s.province].filter(Boolean).join(' · '),
-    `${n(s.count)} รายการ (${s.days} วัน) · กลางคืน ${n(s.nightCount)}`,
+    ...head,
     ...talk(s.calls, s.talkSec),
+    ...(s.count <= SITE_ITEMS ? s.items.map((it) => `• ${fmtDateTime(it.ts, year)} · ${withWhom(it, named)}`) : []),
     `ครั้งแรก ${fmtDateTime(s.firstTs, year)}`,
     `ล่าสุด ${fmtDateTime(s.lastTs, year)}`,
   ];

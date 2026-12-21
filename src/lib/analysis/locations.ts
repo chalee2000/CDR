@@ -149,7 +149,12 @@ export interface SiteStat {
   /** Calls made or taken here, and the time talked on those answered. */
   calls: number;
   talkSec: number;
+  /** The records here, in time order, when there are at most `SITE_ITEMS` of them (else the first few found). */
+  items: Interaction[];
 }
+
+/** A place's popup lists its records, with the other party, when it has at most this many. */
+export const SITE_ITEMS = 5;
 
 /** Time talked on a call (answered calls only, as in the contact counts). */
 const talked = (it: Interaction) => (it.service === 'call' && it.answered === true ? (it.durationSec ?? 0) : 0);
@@ -189,6 +194,7 @@ export function siteStats(ds: Dataset, settings: Settings, resolver?: CoordResol
         share: 0,
         calls: 0,
         talkSec: 0,
+        items: [],
         _days: new Set(),
         _cells: new Set(),
       };
@@ -199,6 +205,7 @@ export function siteStats(ds: Dataset, settings: Settings, resolver?: CoordResol
     else s.commCount++;
     if (it.service === 'call') s.calls++;
     s.talkSec += talked(it);
+    if (s.items.length < SITE_ITEMS) s.items.push(it);
     if (it.ts < s.firstTs) s.firstTs = it.ts;
     if (it.ts > s.lastTs) s.lastTs = it.ts;
     if (isNight(it.ts, settings.nightStart, settings.nightEnd)) s.nightCount++;
@@ -208,7 +215,7 @@ export function siteStats(ds: Dataset, settings: Settings, resolver?: CoordResol
   }
   const total = located.length || 1;
   return [...map.values()]
-    .map(({ _days, _cells, ...s }) => ({ ...s, days: _days.size, cells: [..._cells], share: s.count / total }))
+    .map(({ _days, _cells, ...s }) => ({ ...s, days: _days.size, cells: [..._cells], share: s.count / total, items: s.items.sort((a, b) => a.ts - b.ts || a.id - b.id) }))
     .sort((a, b) => b.count - a.count);
 }
 

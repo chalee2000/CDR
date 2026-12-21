@@ -112,6 +112,49 @@ test('sample data: every tab renders without errors', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.getByLabel(/ตำแหน่งของคู่สาย/).uncheck();
   await expect(page.locator('.peer-square')).toHaveCount(0);
+  // A target's place with at most five records lists each one with the other party.
+  // The sites are drawn on a canvas: click the painted spots, one per few pixels.
+  const shown = page.locator('.ds-item[aria-current="true"] .num');
+  const before = (await shown.innerText()).trim();
+  await page.locator('.ds-item .num', { hasText: '0820000202' }).click();
+  await page.getByRole('group', { name: 'ขอบเขตแผนที่' }).getByRole('button', { name: 'เป้าหมายที่เลือก' }).click();
+  await mapBox.getByRole('button', { name: 'ซูมไปที่เสาของเป้าหมาย' }).click();
+  await page.waitForTimeout(800);
+  const spots = await mapBox.locator('.leaflet-overlay-pane canvas').evaluate((cv: HTMLCanvasElement) => {
+    const r = cv.getBoundingClientRect();
+    const box = cv.closest('.map-box')!.getBoundingClientRect();
+    const px = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
+    const out: [number, number][] = [];
+    for (let y = 0; y < cv.height; y += 3)
+      for (let x = 0; x < cv.width; x += 3) {
+        if (px[(y * cv.width + x) * 4 + 3] < 200) continue;
+        const cx = r.left + (x * r.width) / cv.width;
+        const cy = r.top + (y * r.height) / cv.height;
+        if (cx < box.left + 60 || cx > box.right - 10 || cy < box.top + 90 || cy > box.bottom - 30) continue;
+        if (out.some(([ox, oy]) => Math.hypot(ox - cx, oy - cy) < 12)) continue;
+        out.push([cx, cy]);
+      }
+    return out;
+  });
+  const popups: string[] = [];
+  for (const [x, y] of spots) {
+    // An open popup pans the map: frame the sites afresh before each click,
+    // apart in time so two clicks never make a double click (which zooms).
+    await mapBox.getByRole('button', { name: 'ซูมไปที่เสาของเป้าหมาย' }).click();
+    await page.waitForTimeout(400);
+    await page.mouse.click(x, y);
+    if (await popup.count()) {
+      popups.push(await popup.last().innerText());
+      await page.locator('.leaflet-popup-close-button').last().click();
+      await expect(popup).toHaveCount(0);
+    }
+    if (popups.some((t) => t.includes('ตลาดจำลองจตุจักร'))) break;
+  }
+  const small = popups.find((t) => t.includes('ตลาดจำลองจตุจักร'))!;
+  expect(small).toContain('4 รายการ');
+  // Each with its time, the other party (and the name typed in for it) and what it was.
+  expect(small.split('\n').filter((l) => /^• \d\d\/\d\d\/\d{4} [\d:]+ · \d{10}( [^·]+)? · (โทร|ส่ง|รับ)/.test(l))).toHaveLength(4);
+  await page.locator('.ds-item .num', { hasText: before }).click();
 
   // True/DTAC: which SIM wrote each row, and whose positions they are.
   await openTab(page, 'ภาพรวม');
