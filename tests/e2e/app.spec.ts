@@ -109,6 +109,15 @@ test('sample data: every tab renders without errors', async ({ page }) => {
   await expect(popup).toHaveCount(1);
   await expect(popup).toContainText(`${peerNo} (`);
   await expect(popup).toContainText('นายสมมติ คู่สายทดสอบ');
+  // Phone numbers, and only they, are green.
+  const tels = popup.locator('.map-tel');
+  const green = await tels.evaluateAll((els) => els.map((e) => [e.textContent, getComputedStyle(e).color]));
+  expect(green.map(([n]) => n)).toContain(peerNo);
+  for (const [n, colour] of green) {
+    expect(n).toMatch(/^[+*#\d]+$/);
+    expect(colour).toBe('rgb(11, 122, 62)');
+  }
+  expect(await popup.innerText()).not.toMatch(/[\uE000\uE001]/);
   await page.keyboard.press('Escape');
   await page.getByLabel(/ตำแหน่งของคู่สาย/).uncheck();
   await expect(page.locator('.peer-square')).toHaveCount(0);
@@ -137,6 +146,7 @@ test('sample data: every tab renders without errors', async ({ page }) => {
     return out;
   });
   const popups: string[] = [];
+  let greens: string[] = [];
   for (const [x, y] of spots) {
     // An open popup pans the map: frame the sites afresh before each click,
     // apart in time so two clicks never make a double click (which zooms).
@@ -145,6 +155,7 @@ test('sample data: every tab renders without errors', async ({ page }) => {
     await page.mouse.click(x, y);
     if (await popup.count()) {
       popups.push(await popup.last().innerText());
+      greens = await popup.last().locator('.map-tel').allInnerTexts();
       await page.locator('.leaflet-popup-close-button').last().click();
       await expect(popup).toHaveCount(0);
     }
@@ -154,6 +165,9 @@ test('sample data: every tab renders without errors', async ({ page }) => {
   expect(small).toContain('4 รายการ');
   // Each with its time, the other party (and the name typed in for it) and what it was.
   expect(small.split('\n').filter((l) => /^• \d\d\/\d\d\/\d{4} [\d:]+ · \d{10}( [^·]+)? · (โทร|ส่ง|รับ)/.test(l))).toHaveLength(4);
+  // Green: the target's number and the other party's on each line.
+  expect(greens).toHaveLength(5);
+  expect(greens[0]).toBe('0820000202');
   await page.locator('.ds-item .num', { hasText: before }).click();
 
   // True/DTAC: which SIM wrote each row, and whose positions they are.
