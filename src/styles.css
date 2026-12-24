@@ -1130,9 +1130,19 @@ figure.chart {
   line-height: 1.45;
 }
 
-/* Phone numbers in a popup, which is white in both themes (5.4:1). */
+/* Phone numbers, people's names and the "not the target's position" warning in
+   a popup, which is white in both themes (5.4:1, 9:1 and 5.5:1). */
 .leaflet-popup-content .map-tel {
   color: #0b7a3e;
+}
+
+.leaflet-popup-content .map-name {
+  color: #5b21b6;
+  font-weight: 700;
+}
+
+.leaflet-popup-content .map-note {
+  color: #b34700;
 }
 
 @media (max-width: 700px) {

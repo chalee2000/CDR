@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import outline from '../assets/region-outline.json';
-import { telHtml } from '../lib/analysis/mapLines';
+import { markHtml } from '../lib/analysis/mapLines';
 import { approxLevelTh } from '../lib/labels';
 import { CHROME, slotColor, type ThemeMode } from '../lib/palette';
 import type { ApproxLevel } from '../lib/types';
@@ -176,7 +176,7 @@ export function MapView({ sites, paths, showBasemap, mode, fitKey }: Props) {
       // With a day path on screen the sites recede so the route reads first.
       const opacity = showingPath ? 0.2 : s.approx ? 0.4 : 0.85;
       const tip = `${escapeHtml(s.label)}${s.approx ? ' (ตำแหน่งโดยประมาณ)' : ''}`;
-      const popup = `<strong>${escapeHtml(s.label)}</strong><br>${s.lines.map((l) => telHtml(escapeHtml(l))).join('<br>')}${s.approx ? `<br><em>ไม่มีพิกัดในไฟล์ — แสดงที่จุดกลาง${approxLevelTh(s.approxLevel)}ตามชื่อพื้นที่ในไฟล์</em>` : ''}`;
+      const popup = `<strong>${escapeHtml(s.label)}</strong><br>${s.lines.map((l) => markHtml(escapeHtml(l))).join('<br>')}${s.approx ? `<br><em>ไม่มีพิกัดในไฟล์ — แสดงที่จุดกลาง${approxLevelTh(s.approxLevel)}ตามชื่อพื้นที่ในไฟล์</em>` : ''}`;
       if (s.shape === 'square') {
         // The other party's positions: one neutral fill, never a target's
         // colour; the border carries the target it belongs to.

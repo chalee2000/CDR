@@ -117,7 +117,11 @@ test('sample data: every tab renders without errors', async ({ page }) => {
     expect(n).toMatch(/^[+*#\d]+$/);
     expect(colour).toBe('rgb(11, 122, 62)');
   }
-  expect(await popup.innerText()).not.toMatch(/[\uE000\uE001]/);
+  // The name is bold dark purple, the warning that it is not the target's position dark orange.
+  const look = (sel: string) => popup.locator(sel).evaluateAll((els) => els.map((e) => [e.textContent, getComputedStyle(e).color, getComputedStyle(e).fontWeight]));
+  expect(await look('.map-name')).toEqual([['นายสมมติ คู่สายทดสอบ', 'rgb(91, 33, 182)', '700']]);
+  expect(await look('.map-note')).toEqual([['ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย', 'rgb(179, 71, 0)', '400']]);
+  expect(await popup.innerText()).not.toMatch(/[\uE000-\uE003]/);
   await page.keyboard.press('Escape');
   await page.getByLabel(/ตำแหน่งของคู่สาย/).uncheck();
   await expect(page.locator('.peer-square')).toHaveCount(0);
@@ -156,6 +160,8 @@ test('sample data: every tab renders without errors', async ({ page }) => {
     if (await popup.count()) {
       popups.push(await popup.last().innerText());
       greens = await popup.last().locator('.map-tel').allInnerTexts();
+      // The target's own place: no warning.
+      await expect(popup.last().locator('.map-note')).toHaveCount(0);
       await page.locator('.leaflet-popup-close-button').last().click();
       await expect(popup).toHaveCount(0);
     }

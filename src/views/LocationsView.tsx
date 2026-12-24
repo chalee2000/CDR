@@ -3,7 +3,7 @@ import { CoordResolver, homeWorkCandidates, locatedDays, pathPoints, peerSites, 
 import { approxLevelTh } from '../lib/labels';
 import { personName } from '../lib/profiles';
 import { fmtDate, fmtDateTime, fmtHours, fmtTime, isoText } from '../lib/time';
-import { markTel, peerSiteLines, siteLines } from '../lib/analysis/mapLines';
+import { mark, peerSiteLines, siteLines } from '../lib/analysis/mapLines';
 import { fmtInt, pct } from '../lib/util';
 import { DataTable, type Column } from '../components/DataTable';
 import { MapView, type MapPath, type MapSite } from '../components/MapView';
@@ -31,11 +31,12 @@ export function LocationsView() {
 
   const mapSites: MapSite[] = useMemo(() => {
     const list = scope === 'all' ? datasets : ds ? [ds] : [];
-    // A number (marked, for its colour) followed by the name typed in for it, when there is one.
-    const named = (n: string) => {
+    // A number followed by the name typed in for it, when there is one; both marked, for their colours.
+    const nameOf = (n: string) => {
       const name = personName(profiles[n]);
-      return name ? `${markTel(n)} ${name}` : markTel(n);
+      return name && mark('name', name);
     };
+    const named = (n: string) => [mark('tel', n), nameOf(n)].filter(Boolean).join(' ');
     // The other party's positions (squares) go first, under the target's own.
     const others: MapSite[] = !showPeers
       ? []
@@ -52,7 +53,7 @@ export function LocationsView() {
               approx: s.coord!.source === 'approx',
               approxLevel: s.coord!.level,
               shape: 'square' as const,
-              lines: peerSiteLines(s, d.target, named, (n) => personName(profiles[n]), settings.yearStyle, markTel),
+              lines: peerSiteLines(s, d.target, named, nameOf, settings.yearStyle, mark),
             })),
         );
     return others.concat(list.flatMap((d) =>

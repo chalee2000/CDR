@@ -8,18 +8,28 @@ const SHOWN = 6;
 
 const n = (v: number) => v.toLocaleString('th-TH');
 
-/**
- * Marks a phone number in a popup line, so that the map can colour it. Marked
- * where the line is built, not searched for afterwards: a short number such as
- * 191 reads the same as a count of seconds. Sender names are left as they are.
- */
-export function markTel(n: string): string {
-  return /^[+*#\d]+$/.test(n) ? `\uE000${n}\uE001` : n;
-}
+/** What has a colour of its own on a popup: a phone number, a person's name, the warning that a place is not the target's. */
+export type MarkKind = 'tel' | 'name' | 'note';
+export type Mark = (kind: MarkKind, text: string) => string;
 
-/** The marked numbers of a line as HTML. The line must be escaped already. */
-export function telHtml(escaped: string): string {
-  return escaped.replace(/\uE000([+*#\d]+)\uE001/g, '<span class="map-tel">$1</span>');
+/** Private-use characters around a marked part: one opening character per kind, one closing for all. */
+const OPEN: Record<MarkKind, string> = { tel: '\uE000', name: '\uE001', note: '\uE002' };
+const CLOSE = '\uE003';
+
+/**
+ * Marks part of a popup line, so that the map can colour it. Marked where the
+ * line is built, not searched for afterwards: a short number such as 191 reads
+ * the same as a count of seconds. An SMS sender name is not a phone number and
+ * is left as it is.
+ */
+export const mark: Mark = (kind, text) => {
+  const plain = text.replace(/[\uE000-\uE003]/g, '');
+  return kind === 'tel' && !/^[+*#\d]+$/.test(plain) ? plain : `${OPEN[kind]}${plain}${CLOSE}`;
+};
+
+/** The marked parts of a line as HTML. The line must be escaped already. */
+export function markHtml(escaped: string): string {
+  return (Object.keys(OPEN) as MarkKind[]).reduce((s, kind) => s.replace(new RegExp(`${OPEN[kind]}([^\uE000-\uE003]*)${CLOSE}`, 'g'), `<span class="map-${kind}">$1</span>`), escaped);
 }
 
 /** What one record was, and how long the call lasted: "โทรออก · ใช้สาย 45 วินาที". */
@@ -41,19 +51,19 @@ function talk(calls: number, sec: number): string[] {
  * the call lasted, or, for several, the time talked in all, the first few
  * records each with its time and seconds, and the first and last times.
  * `named` turns a number into "number name"; `nameOf` gives a number's name, if any;
- * `tel` is applied to each of the other party's numbers (`markTel` to have them coloured).
+ * `m` marks the warning and the other party's numbers (`mark` to have them coloured).
  */
-export function peerSiteLines(s: PeerSite, target: string, named: (n: string) => string, nameOf: (n: string) => string | undefined, year: YearStyle, tel: (n: string) => string = (n) => n): string[] {
+export function peerSiteLines(s: PeerSite, target: string, named: (n: string) => string, nameOf: (n: string) => string | undefined, year: YearStyle, m: Mark = (_, text) => text): string[] {
   return [
-    `ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย ${named(target)}`,
-    `คู่สาย: ${s.peers.slice(0, 5).map((p) => [`${tel(p.peer)} (${n(p.count)})`, nameOf(p.peer)].filter(Boolean).join(' ')).join(', ')}${s.peers.length > 5 ? ` และอีก ${s.peers.length - 5} เลข` : ''}`,
+    `${m('note', 'ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย')} ${named(target)}`,
+    `คู่สาย: ${s.peers.slice(0, 5).map((p) => [`${m('tel', p.peer)} (${n(p.count)})`, nameOf(p.peer)].filter(Boolean).join(' ')).join(', ')}${s.peers.length > 5 ? ` และอีก ${s.peers.length - 5} เลข` : ''}`,
     [s.tumbol, s.amphur, s.province].filter(Boolean).join(' · '),
     `${n(s.count)} รายการ` + (s.inferred ? ` (${n(s.inferred)} รายการมาจากแถว IMS ของเป้าหมายที่ไม่มี IMEI — น่าจะเป็นตำแหน่งฝั่งคู่สาย)` : ' (จากแถวที่ IMSI เป็นของคู่สาย)'),
     ...(s.items.length === 1
       ? [`เวลา ${fmtDateTime(s.items[0].ts, year)} · ${recordWhat(s.items[0])}`]
       : [
           ...talk(s.calls, s.talkSec),
-          ...s.items.slice(0, SHOWN).map((it) => `• ${fmtDateTime(it.ts, year)} · ${it.peer ? tel(it.peer) : '-'} · ${recordWhat(it)}`),
+          ...s.items.slice(0, SHOWN).map((it) => `• ${fmtDateTime(it.ts, year)} · ${it.peer ? m('tel', it.peer) : '-'} · ${recordWhat(it)}`),
           ...(s.items.length > SHOWN ? [`และอีก ${n(s.items.length - SHOWN)} รายการ`] : []),
           `ครั้งแรก ${fmtDateTime(s.firstTs, year)}`,
           `ล่าสุด ${fmtDateTime(s.lastTs, year)}`,

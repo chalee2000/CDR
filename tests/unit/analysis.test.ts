@@ -9,7 +9,8 @@ import { coLocations, commonContacts, directLinks, relayChains, sharedDevices } 
 import { deviceStats } from '../../src/lib/analysis/devices';
 import { activeInteractions } from '../../src/lib/dataset';
 import { areaKey, areaPoint, CoordResolver, homeWorkCandidates, peerSites, siteStats, stays, type PeerSite } from '../../src/lib/analysis/locations';
-import { markTel, peerSiteLines, recordWhat, siteLines, telHtml } from '../../src/lib/analysis/mapLines';
+import { escapeHtml } from '../../src/components/download';
+import { mark, markHtml, peerSiteLines, recordWhat, siteLines } from '../../src/lib/analysis/mapLines';
 import { buildNetwork, DEFAULT_NETWORK_OPTIONS, egoNetwork } from '../../src/lib/analysis/network';
 import { summarize } from '../../src/lib/analysis/summary';
 import { dailySeries, hourProfile, silences } from '../../src/lib/analysis/temporal';
@@ -143,19 +144,23 @@ describe('per-target analysis', () => {
     expect(siteLines(site, C.target, named, 'ce').some((l) => l.startsWith('เวลาสนทนารวม') && l.endsWith(`จาก ${site.calls.toLocaleString('th-TH')} สาย`))).toBe(true);
   });
 
-  it('marks the phone numbers of a map popup, and nothing else, for their colour', () => {
-    const span = (n: string) => `<span class="map-tel">${n}</span>`;
-    for (const n of ['0870000001', '191', '+959400000555', '*123#']) expect(telHtml(markTel(n))).toBe(span(n));
-    expect(telHtml(markTel('SHOP24'))).toBe('SHOP24');
+  it('marks the phone numbers, names and warning of a map popup, and nothing else, for their colours', () => {
+    const span = (n: string, kind = 'tel') => `<span class="map-${kind}">${n}</span>`;
+    for (const n of ['0870000001', '191', '+959400000555', '*123#']) expect(markHtml(mark('tel', n))).toBe(span(n));
+    expect(markHtml(mark('tel', 'SHOP24'))).toBe('SHOP24');
+    // A name is free text: neither HTML in it nor the marks' own characters get through.
+    expect(markHtml(escapeHtml(mark('name', 'สมมติ <b>ก</b>\uE003\uE000 ข')))).toBe(span('สมมติ &lt;b&gt;ก&lt;/b&gt; ข', 'name'));
     // 191 as a number is marked; 191 seconds, the counts and the times are not.
     const at = Date.UTC(2026, 9, 5, 8, 10, 57);
     const rec = (id: number): Interaction => ({ id, ts: at + id * 60_000, service: 'call', direction: 'out', answered: true, durationSec: 191, peer: '191', peerKind: 'shortcode', rawType: 'MOC', source: 'IMS', rowRefs: [] });
     const place: PeerSite = { key: 'k', label: 'ร้านสมมติ', count: 2, inferred: 0, peers: [{ peer: '191', count: 2 }], firstTs: at, lastTs: at + 60_000, items: [rec(0), rec(1)], calls: 2, talkSec: 382 };
-    const lines = peerSiteLines(place, '0890000001', (n) => `${markTel(n)} นายสมมติ ทดสอบ`, () => 'ชื่อสมมติ', 'ce', markTel).map(telHtml);
-    expect(lines[0]).toBe(`ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย ${span('0890000001')} นายสมมติ ทดสอบ`);
-    expect(lines).toContain(`คู่สาย: ${span('191')} (2) ชื่อสมมติ`);
+    const lines = peerSiteLines(place, '0890000001', (n) => `${mark('tel', n)} ${mark('name', 'นายสมมติ ทดสอบ')}`, () => mark('name', 'ชื่อสมมติ'), 'ce', mark).map(markHtml);
+    expect(lines[0]).toBe(`${span('ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย', 'note')} ${span('0890000001')} ${span('นายสมมติ ทดสอบ', 'name')}`);
+    expect(lines).toContain(`คู่สาย: ${span('191')} (2) ${span('ชื่อสมมติ', 'name')}`);
     expect(lines).toContain(`• 05/10/2026 08:10:57 · ${span('191')} · โทรออก · ใช้สาย 0:03:11 (191 วินาที)`);
-    expect(lines.join('').match(/map-tel/g)).toHaveLength(4);
+    expect(lines.join('').match(/<span/g)).toHaveLength(7);
+    // Not marked unless asked to be.
+    expect(peerSiteLines(place, '0890000001', (n) => n, () => undefined, 'ce')[0]).toBe('ตำแหน่งของคู่สาย — ไม่ใช่ตำแหน่งของเป้าหมาย 0890000001');
   });
 
   it('lists each record with the other party on a place of the target with at most five records', () => {
