@@ -132,6 +132,8 @@ export function nodeIcon(n: Pick<NetNode, 'isTarget' | 'slot' | 'kind' | 'commun
   const glyph = glyphOf(n.kind, person);
   const badge = recordLines(opts.profile).length > 0 ? { fill: t.danger, ink: '#ffffff', edge: ch.surface } : undefined;
   const photo = opts.profile?.photo;
+  // On a small icon a ring of fixed width would leave little of the photo.
+  const ringWidth = (w: number) => (photo ? Math.min(w, Math.max(2, size * 0.08)) : w);
   if (opts.colorBy === 'community') {
     const slot = opts.communitySlots?.get(n.community);
     const c = slot !== undefined ? slotColor(slot, mode) : ch.other;
@@ -139,10 +141,88 @@ export function nodeIcon(n: Pick<NetNode, 'isTarget' | 'slot' | 'kind' | 'commun
   }
   if (n.isTarget) {
     const c = slotColor(n.slot ?? 99, mode);
-    return { glyph, size, fill: c, ink: '#ffffff', ring: [c], ringWidth: 3, halo: ch.surface, badge, photo };
+    return { glyph, size, fill: c, ink: '#ffffff', ring: [c], ringWidth: ringWidth(3), halo: ch.surface, badge, photo };
   }
   const ring = (opts.slots?.length ? opts.slots : [99]).map((s) => slotColor(s, mode));
-  return { glyph, size, fill: t.nodeFill, ink: t.glyph, ring, ringWidth: ring.length > 1 ? 4 : 3, badge, photo };
+  return { glyph, size, fill: t.nodeFill, ink: t.glyph, ring, ringWidth: ringWidth(ring.length > 1 ? 4 : 3), badge, photo };
+}
+
+/**
+ * How far the layout is scaled to fit the drawing area, and the scale of the
+ * icons. ECharts fits the layout into the box but draws icons at fixed pixel
+ * sizes; scale them with the fit so dense charts do not pile up.
+ */
+function fitOf(layout: LinkLayout, view: { w: number; h: number } | undefined, compact?: boolean) {
+  const { x: padX, y: padY } = chartPad(compact);
+  const b = layout.bounds;
+  const fit = view ? Math.min((view.w - 2 * padX) / Math.max(1, b.maxX - b.minX), (view.h - 2 * padY - 8) / Math.max(1, b.maxY - b.minY)) : 1;
+  return { fit, nodeScale: Math.max(0.42, Math.min(1, fit * 1.3)) };
+}
+
+/** Diameter of a photo where there is room for it, in px: a contact's, a target's, a target's in a small chart. */
+const PHOTO = { contact: 56, target: 68, compactTarget: 58 };
+/** A photo takes at most this share of the way to the nearest number, so two of them never touch. */
+const PHOTO_SHARE = 0.85;
+
+/** From an icon to its name and number, in px: `lower` for every other label of a row, set a line lower. */
+const labelGap = (dense: boolean, lower: boolean) => (lower ? (dense ? 16 : 19) : 4);
+/** From a number's icon up to the count on its link (its middle), and from there to the next count stacked on it, in px. */
+const COUNT_UP = 24;
+const COUNT_STEP = 17;
+
+/**
+ * Where contacts stand in rows (hierarchy, and the shared contacts of an
+ * organization chart), the largest icon that leaves room between two rows for
+ * the upper one's names and numbers and the lower one's counts, in px.
+ */
+export function rowRoom(net: Network, layout: LinkLayout, fit: number, dense: boolean): number {
+  if (!layout.labelLower) return Infinity;
+  const slots = linkedSlots(net);
+  const beside = (id: string) => ['left', 'right'].includes(layout.labelSide?.get(id) ?? '');
+  const inRows = net.nodes.filter((n) => !n.isTarget && !beside(n.id) && layout.pos.has(n.id));
+  const rows = [...new Set(inRows.map((n) => Math.round(layout.pos.get(n.id)!.y)))].sort((a, b) => a - b);
+  const gap = Math.min(Infinity, ...rows.slice(1).map((y, i) => y - rows[i]));
+  const names = labelGap(dense, true) + (dense ? 25 : 29);
+  const counts = COUNT_UP + COUNT_STEP * (Math.max(1, ...inRows.map((n) => slots.get(n.id)?.length ?? 0)) - 1) + 8;
+  return gap * fit - names - counts;
+}
+
+/** Diameter of every number's icon, in px before zooming. */
+export function nodeSizes({ network: net, layout, profiles, view, compact }: Pick<LinkChartInput, 'network' | 'layout' | 'profiles' | 'view' | 'compact'>): Map<string, number> {
+  const { fit, nodeScale } = fitOf(layout, view, compact);
+  const maxW = Math.max(1, ...net.nodes.filter((n) => !n.isTarget).map((n) => n.weightedDegree));
+  // No contact icon may outgrow the room the layout gives it on screen, not
+  // even a named person's, or neighbours pile on top of each other. Layout
+  // spacing (MIN_GAP 62) leaves room for icons up to ~1.3x the fitted gap.
+  const room = Math.max(14, MIN_GAP * fit * 1.25);
+  const sizes = new Map(
+    net.nodes.map((n) => {
+      if (n.isTarget) return [n.id, Math.round((compact ? 50 : 58) * Math.max(nodeScale, 0.6))];
+      const p = profiles[n.id];
+      const base = 30 + 16 * Math.sqrt(n.weightedDegree / maxW);
+      // Shared and identified people stay easy to spot even when shrunk.
+      const keyNode = n.shared || !!personName(p) || !!p?.photo;
+      return [n.id, Math.round(Math.min(room, Math.max(base * nodeScale, keyNode ? 40 * Math.max(nodeScale, 0.7) : 0, p?.photo ? 44 * Math.max(nodeScale, 0.75) : 0, 14)))];
+    }),
+  );
+  // A photo grows into the room round its own number: most numbers stand
+  // further apart than the closest two in the chart. Every neighbour counts
+  // as if it had a photo too, so those in one list are all the same size.
+  const plain = new Map(sizes);
+  const inRow = rowRoom(net, layout, fit, nodeScale < 0.75);
+  for (const n of net.nodes) {
+    const at = layout.pos.get(n.id);
+    if (!profiles[n.id]?.photo || !at) continue;
+    let size = n.isTarget ? (compact ? PHOTO.compactTarget : PHOTO.target) * Math.max(nodeScale, 0.6) : Math.min(inRow, PHOTO.contact * Math.max(nodeScale, 0.75));
+    for (const m of net.nodes) {
+      const q = m.id === n.id ? undefined : layout.pos.get(m.id);
+      if (!q) continue;
+      const d = Math.hypot(q.x - at.x, q.y - at.y) * fit;
+      size = Math.min(size, d * PHOTO_SHARE, d * (1 + PHOTO_SHARE) - plain.get(m.id)!);
+    }
+    sizes.set(n.id, Math.max(plain.get(n.id)!, Math.floor(size)));
+  }
+  return sizes;
 }
 
 export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
@@ -152,23 +232,15 @@ export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
   const slots = linkedSlots(net);
   const targetIds = new Set(net.nodes.filter((n) => n.isTarget).map((n) => n.id));
   const byId = new Map(net.nodes.map((n) => [n.id, n]));
-  const maxW = Math.max(1, ...net.nodes.filter((n) => !n.isTarget).map((n) => n.weightedDegree));
   const maxE = Math.max(1, ...net.edges.map((e) => e.weight));
   const autoAll = net.nodes.length <= AUTO_ALL;
   const y = input.yearStyle;
   const { x: padX, y: padY } = chartPad(compact);
   const fixed = input.layoutMode !== 'force';
 
-  // ECharts fits the layout into the box but draws icons at fixed pixel
-  // sizes; scale them with the fit so dense charts do not pile up. Layout
-  // spacing (MIN_GAP 62) leaves room for icons up to ~1.3x the fitted gap.
-  const b = layout.bounds;
-  const fit = input.view ? Math.min((input.view.w - 2 * padX) / Math.max(1, b.maxX - b.minX), (input.view.h - 2 * padY - 8) / Math.max(1, b.maxY - b.minY)) : 1;
-  const nodeScale = Math.max(0.42, Math.min(1, fit * 1.3));
+  const { nodeScale } = fitOf(layout, input.view, compact);
   const dense = nodeScale < 0.75;
-  // No contact icon may outgrow the room the layout gives it on screen, not
-  // even a named person's, or neighbours pile on top of each other.
-  const room = Math.max(14, MIN_GAP * fit * 1.25);
+  const sizes = nodeSizes(input);
 
   // Labels shown without hovering: targets, shared, named, strongest per target.
   const topContacts = new Set<string>();
@@ -217,18 +289,10 @@ export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
   const selectedId = selection?.type === 'node' ? selection.id : undefined;
 
   const nameOf = (n: NetNode) => personName(profiles[n.id]) ?? (n.isTarget && n.label !== n.id ? n.label : undefined);
-  const sizeOf = (n: NetNode) => {
-    if (n.isTarget) return Math.round((compact ? 50 : 58) * Math.max(nodeScale, 0.6));
-    const p = profiles[n.id];
-    const base = 30 + 16 * Math.sqrt(n.weightedDegree / maxW);
-    // Shared and identified people stay easy to spot even when shrunk.
-    const keyNode = n.shared || !!personName(p) || !!p?.photo;
-    return Math.round(Math.min(room, Math.max(base * nodeScale, keyNode ? 40 * Math.max(nodeScale, 0.7) : 0, p?.photo ? 44 * Math.max(nodeScale, 0.75) : 0, 14)));
-  };
 
   const data = net.nodes.map((n) => {
     const p = profiles[n.id];
-    const size = sizeOf(n);
+    const size = sizes.get(n.id)!;
     const name = nameOf(n);
     const pos = (fixed && input.moved?.get(n.id)) || layout.pos.get(n.id) || { x: 0, y: 0 };
     const dim = focusNodes && !focusNodes.has(n.id);
@@ -251,7 +315,7 @@ export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
       label: {
         show,
         position: layout.labelSide?.get(n.id) ?? 'bottom',
-        distance: layout.labelLower?.has(n.id) ? (dense ? 16 : 19) : 4,
+        distance: labelGap(dense, !!layout.labelLower?.has(n.id)),
         // A row of labels beside their icons, every other one a little higher and the rest lower, so neighbours do not run into each other.
         ...(layout.labelShift?.has(n.id) ? { offset: [0, layout.labelShift.get(n.id)! * (name ? 17 : 12)] } : {}),
         formatter: name ? `{n|${labelText(name)}}\n{d|${labelText(n.id, 24)}}` : `{d|${labelText(n.id, 24)}}`,
@@ -384,7 +448,7 @@ export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
       const upright = drop && !!from && !!to && Math.abs(to.y - from.y) > Math.abs(to.x - from.x);
       // A bundle's stubs are short: smaller heads keep its ladder light.
       const arrowSize = Math.min(10, 5 + st.width) * Math.max(nodeScale, 0.7) * (laddered && drop ? 0.75 : 1);
-      let place: object = upright ? { position: 'end', distance: -24 - 17 * (p.stack ?? 0) } : {};
+      let place: object = upright ? { position: 'end', distance: -COUNT_UP - COUNT_STEP * (p.stack ?? 0) } : {};
       if (laddered && drop && from && to) {
         // A bundle's short stub: the count stands upright just short of the
         // number, clear of its icon whichever way the stub runs.
@@ -455,7 +519,7 @@ export function buildLinkOption(input: LinkChartInput): EChartsCoreOption {
         // wheel and pinch still zoom, and the view moves with a right drag.
         roam: fixed && input.tool === 'select' ? 'scale' : true,
         draggable: true,
-        nodeScaleRatio: 0.55,
+        nodeScaleRatio: 0.65,
         top: padY,
         bottom: padY + 8,
         left: padX,

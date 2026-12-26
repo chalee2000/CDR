@@ -4,6 +4,8 @@ import { parseWorkbook } from '../../src/lib/parsers';
 import { generateSamples, SAMPLE_TARGETS } from '../../src/lib/samples/generate';
 import { DEFAULT_SETTINGS } from '../../src/lib/types';
 import { buildNetwork, DEFAULT_NETWORK_OPTIONS, type NetEdge, type NetNode, type Network } from '../../src/lib/analysis/network';
+import type { ProfileMap } from '../../src/lib/profiles';
+import { drawBox, nodeSizes, rowRoom } from '../../src/components/linkChartOption';
 import { hierarchyLayout, hubLayout, layoutFor, MIN_GAP, organizationLayout, packedLayout, TARGET_GAP, type LinkLayout, type Point } from '../../src/lib/analysis/linkLayout';
 
 const datasets = generateSamples().map((wb, i) => {
@@ -581,5 +583,102 @@ describe('packed, hierarchy and organization layouts', () => {
     const l = packedLayout(n9);
     for (const n of n9.nodes) if (/^T\dC/.test(n.id)) expect(nearestTarget(n9, l, n.id)).toBe(n.id.slice(0, 2));
     expect(area(l)).toBeLessThan(area(hubLayout(n9)));
+  });
+});
+
+describe('photo icons', () => {
+  const view = { w: 1100, h: 640 };
+  const photo = 'data:image/jpeg;base64,AAAA';
+  /** Every number, or those `who` picks, as a named person with or without a photo. */
+  const people = (net: Network, withPhoto: boolean, who = (_: NetNode) => true): ProfileMap =>
+    Object.fromEntries(net.nodes.filter(who).map((n) => [n.id, { number: n.id, firstName: 'สมมติ', updatedAt: 0, ...(withPhoto ? { photo } : {}) }]));
+  const cases = [
+    ['one target', synthetic(1, 20)],
+    ['two targets', synthetic(2, 15, 4)],
+    ['shared contacts only', synthetic(8, 0, 6)],
+    ['eight targets', synthetic(8, 12, 4)],
+  ] as const;
+
+  for (const [name, net] of cases)
+    for (const kind of ['hub', 'packed', 'hierarchy', 'organization'] as const)
+      it(`${name}, ${kind}: photos grow where there is room, never into a neighbour`, () => {
+        const layout = layoutFor(kind, net);
+        const at = (id: string) => layout.pos.get(id)!;
+        const { minX, minY, maxX, maxY } = layout.bounds;
+        const box = drawBox(view)!;
+        const fit = Math.min(box.w / (maxX - minX), box.h / (maxY - minY));
+        const named = nodeSizes({ network: net, layout, profiles: people(net, false), view });
+        const sizes = nodeSizes({ network: net, layout, profiles: people(net, true), view });
+        for (const n of net.nodes) {
+          const size = sizes.get(n.id)!;
+          expect(size).toBeGreaterThanOrEqual(named.get(n.id)!);
+          expect(size).toBeLessThanOrEqual(n.isTarget ? 68 : 56);
+          // Larger than the least a photo gets (what the closest numbers of any chart leave).
+          const least = Math.round(n.isTarget ? named.get(n.id)! : Math.min(Math.max(14, MIN_GAP * fit * 1.25), 44 * Math.max(0.75, Math.min(1, fit * 1.3))));
+          if (size <= Math.max(least, named.get(n.id)!)) continue;
+          for (const m of net.nodes) {
+            if (m === n) continue;
+            const d = Math.hypot(at(n.id).x - at(m.id).x, at(n.id).y - at(m.id).y) * fit;
+            expect((size + sizes.get(m.id)!) / 2).toBeLessThanOrEqual(d);
+          }
+        }
+        // Numbers without a photo keep their size next to one that has.
+        const some = nodeSizes({ network: net, layout, profiles: people(net, true, (n) => n.id.endsWith('0')), view });
+        const none = nodeSizes({ network: net, layout, profiles: {}, view });
+        for (const n of net.nodes) if (!n.id.endsWith('0')) expect(some.get(n.id)).toBe(none.get(n.id));
+      });
+
+  it('is clearly larger on the ladders of a chart of shared contacts', () => {
+    const net = synthetic(8, 0, 6);
+    const layout = layoutFor('hub', net);
+    const sizes = nodeSizes({ network: net, layout, profiles: people(net, true), view });
+    const contacts = net.nodes.filter((n) => !n.isTarget).map((n) => sizes.get(n.id)!);
+    // 26 px each before photos took the room round their own number.
+    expect(contacts.reduce((a, b) => a + b, 0) / contacts.length).toBeGreaterThan(29);
+  });
+
+  it('leaves room between rows for names above and counts below', () => {
+    // Several rows of contacts shared by two targets each: two counts stacked on every one.
+    for (const kind of ['hierarchy', 'organization'] as const) {
+      const net = synthetic(4, kind === 'hierarchy' ? 0 : 2, 5);
+      const layout = layoutFor(kind, net);
+      // One contact far busier than the rest, whose icons are then small without a photo.
+      const [busy, quiet] = net.nodes.filter((n) => n.id.startsWith('S'));
+      busy.weightedDegree = 100;
+      const rows = [...new Set(net.nodes.filter((n) => n.id.startsWith('S')).map((n) => Math.round(layout.pos.get(n.id)!.y)))].sort((a, b) => a - b);
+      expect(rows.length).toBeGreaterThan(1);
+      const sizeAt = (v: { w: number; h: number }) => nodeSizes({ network: net, layout, profiles: people(net, true), view: v }).get(quiet.id)!;
+      const { minX, minY, maxX, maxY } = layout.bounds;
+      const gapAt = (v: { w: number; h: number }) => {
+        const box = drawBox(v)!;
+        return Math.min(...rows.slice(1).map((y, i) => y - rows[i])) * Math.min(box.w / (maxX - minX), box.h / (maxY - minY));
+      };
+      // Lower name and number (19 + 29), two counts and an arrow (24 + 17 + 8), and half an icon either side.
+      const large = { w: 2200, h: 1600 };
+      expect(sizeAt(large)).toBe(56);
+      expect(sizeAt(large) + 48 + 49).toBeLessThanOrEqual(gapAt(large));
+      // No room to spare: no larger than before.
+      expect(gapAt(view)).toBeLessThan(44 + 48 + 49);
+      expect(sizeAt(view)).toBeLessThanOrEqual(44);
+    }
+    // Charts without such rows are not held back.
+    const net = synthetic(4, 0, 5);
+    expect(rowRoom(net, layoutFor('hub', net), 1, false)).toBe(Infinity);
+  });
+
+  it('draws the photos in one list alike, whichever of them have one', () => {
+    const net = synthetic(2, 14);
+    const layout = layoutFor('organization', net);
+    const all = nodeSizes({ network: net, layout, profiles: people(net, true), view });
+    const few = nodeSizes({ network: net, layout, profiles: people(net, true, (n) => n.id.endsWith('3')), view });
+    expect(few.get('T0C3')).toBe(all.get('T0C3'));
+    expect(few.get('T0C13')).toBe(all.get('T0C13'));
+  });
+
+  it('has room for a full-size photo in a small chart', () => {
+    const net = synthetic(1, 20);
+    const sizes = nodeSizes({ network: net, layout: layoutFor('hub', net), profiles: people(net, true), view });
+    expect(sizes.get('T0')).toBe(68);
+    expect(sizes.get('T0C0')).toBe(56);
   });
 });

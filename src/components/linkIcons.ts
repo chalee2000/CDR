@@ -56,6 +56,8 @@ export interface IconSpec {
 }
 
 const SCALE = 3;
+/** Icons with a photo are drawn about this wide, so that a face stays sharp when the chart is zoomed (photos are kept at 256 px). */
+const PHOTO_PX = 240;
 const cache = new Map<string, string>();
 const photoIds = new Map<string, number>();
 
@@ -76,14 +78,15 @@ export function iconUrl(spec: IconSpec): string {
 }
 
 function draw(spec: IconSpec, img?: HTMLImageElement): string {
-  const px = Math.max(8, Math.round(spec.size * SCALE));
+  const k = img ? Math.max(SCALE, Math.min(8, PHOTO_PX / spec.size)) : SCALE;
+  const px = Math.max(8, Math.round(spec.size * k));
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = px;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
   const c = px / 2;
   const full = Math.PI * 2;
-  let r = c - SCALE;
+  let r = c - k;
   const disc = (radius: number, colour: string) => {
     ctx.beginPath();
     ctx.arc(c, c, radius, 0, full);
@@ -93,11 +96,11 @@ function draw(spec: IconSpec, img?: HTMLImageElement): string {
 
   if (spec.halo) {
     disc(r, spec.ring[0] ?? spec.fill);
-    r -= 2 * SCALE;
+    r -= 2 * k;
     disc(r, spec.halo);
-    r -= 1.5 * SCALE;
+    r -= 1.5 * k;
   }
-  const rw = spec.ringWidth * SCALE;
+  const rw = spec.ringWidth * k;
   if (spec.ring.length <= 1) {
     disc(r, spec.ring[0] ?? spec.fill);
   } else {
@@ -122,6 +125,7 @@ function draw(spec: IconSpec, img?: HTMLImageElement): string {
     ctx.beginPath();
     ctx.arc(c, c, inner, 0, full);
     ctx.clip();
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, c - inner, c - inner, inner * 2, inner * 2);
     ctx.restore();
   } else {
@@ -150,7 +154,7 @@ function draw(spec: IconSpec, img?: HTMLImageElement): string {
     const bx = c + off;
     const by = c - off;
     ctx.beginPath();
-    ctx.arc(bx, by, br + 1.5 * SCALE, 0, full);
+    ctx.arc(bx, by, br + 1.5 * k, 0, full);
     ctx.fillStyle = spec.badge.edge;
     ctx.fill();
     ctx.beginPath();
